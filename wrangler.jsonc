@@ -1,0 +1,10 @@
+{
+  "name": "filestore-bot",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-17",
+  "keep_vars": true,
+  "kv_namespaces": [
+    { "binding": "DB", "id": "a9dba19e562546a6a2f18e4c9a5125d2" }
+  ],
+  "triggers": { "crons": ["*/5 * * * *"] }
+}
