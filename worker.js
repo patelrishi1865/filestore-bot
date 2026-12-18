@@ -34,7 +34,7 @@ const makeLink = async (env, first, last) => {
   return `https://t.me/${me.result.username}?start=${data}-${await sign(env, data)}`;
 };
 
-const DEFAULT_CFG = { forcesub: false, fsub: [], autodel: 0, free: true, freelimit: 3, prices: {}, previews: [] };
+const DEFAULT_CFG = { forcesub: false, fsub: [], autodel: 0, free: true, freelimit: 3, prices: {}, previews: [], payinfo: "", plansphoto: "" };
 const getCfg = async (env) => ({ ...DEFAULT_CFG, ...JSON.parse((await env.DB.get("cfg")) || "{}") });
 const putCfg = (env, c) => env.DB.put("cfg", JSON.stringify(c));
 
@@ -63,12 +63,39 @@ async function sendPreview(env, chatId, cfg) {
   await tg(env, "copyMessages", { chat_id: chatId, from_chat_id: env.CHANNEL_ID, message_ids: cfg.previews });
 }
 
-const plansText = (cfg) => [
-  "Paid plans:",
-  ...[7, 30, 90].map((d) => `${d} days - ${cfg.prices[d] || "price not set"}`),
+const PLANS_TEXT = [
+  "Pʀᴇᴍɪᴜᴍ Pʟᴀɴꜱ:",
   "",
-  "To buy: pay the owner, then send your ID (use /id). The owner will activate your plan.",
+  "➥ ₹80 / $1 – 1 Wᴇᴇᴋ",
+  "➤ ₹150 / $1.80 – 1 Mᴏɴᴛʜ",
+  "➥ ₹250 / $3 – 3 Mᴏɴᴛʜꜱ (Bᴇꜱᴛ Dᴇᴀʟ!)",
+  "➤ ₹450 / $5.50 – 6 Mᴏɴᴛʜꜱ",
+  "➥ ₹800 / $10 – 12 Mᴏɴᴛʜꜱ (Mᴀxɪᴍᴜᴍ Sᴀᴠɪɴɢꜱ!)",
+  "",
+  "›› Wʜʏ Gᴏ Pʀᴇᴍɪᴜᴍ?",
+  "›› Exᴄʟᴜꜱɪᴠᴇ Dɪꜱᴄᴏᴜɴᴛꜱ – Bᴇꜱᴛ Vᴀʟᴜᴇ Fᴏʀ Mᴏɴᴇʏ",
+  "›› Fʟᴇxɪʙʟᴇ Pᴀʏᴍᴇɴᴛ Oᴘᴛɪᴏɴꜱ – UPI & USDT (TRC20) Aᴄᴄᴇᴘᴛᴇᴅ",
+  "›› Fᴜʟʟ Aᴄᴄᴇꜱꜱ – Uɴʟᴏᴄᴋ Aʟʟ Pʀᴇᴍɪᴜᴍ Fɪʟᴇꜱ Iɴ Tʜᴇ Bᴏᴛ",
+  "›› Nᴏ Mᴏʀᴇ Aɴɴᴏʏɪɴɢ Lɪɴᴋꜱ – Dɪʀᴇᴄᴛ Aᴄᴄᴇꜱꜱ Vɪᴀ Oᴜʀ Bᴏᴛ",
+  "─────────────────────",
+  "Bᴇꜱᴛ Pʀᴇᴍɪᴜᴍ Pᴀᴄᴋᴀɢᴇ ~",
+  "─────────────────────",
+  "• Pʀɪᴄᴇ: ₹510 / $6.8",
+  "• Dᴜʀᴀᴛɪᴏɴ: 9 Mᴏɴᴛʜꜱ",
+  "─────────────────────",
+  "💳 Uɴʟᴏᴄᴋ Pʀᴇᴍɪᴜᴍ Aᴄᴄᴇꜱꜱ Tᴏᴅᴀʏ Aɴᴅ Eɴᴊᴏʏ Uɴʟɪᴍɪᴛᴇᴅ Aᴄᴄᴇꜱꜱ!",
 ].join("\n");
+
+async function sendPlans(env, id, cfg, extra) {
+  const text = cfg.payinfo ? `${PLANS_TEXT}\n\n${cfg.payinfo}` : PLANS_TEXT;
+  if (cfg.plansphoto) {
+    if (text.length <= 1000) {
+      return tg(env, "sendPhoto", { chat_id: id, photo: cfg.plansphoto, caption: text, ...extra });
+    }
+    await tg(env, "sendPhoto", { chat_id: id, photo: cfg.plansphoto });
+  }
+  return tg(env, "sendMessage", { chat_id: id, text, ...extra });
+}
 
 const helpRow = (c, d) => `${c} - ${smallcaps(d)}`;
 const helpHead = (h) => `\n◈ ${smallcaps(h)}`;
@@ -153,7 +180,7 @@ async function handle(env, msg) {
     return;
   }
 
-  if (cmd === "/plans") return say(plansText(await getCfg(env)), ownerBtn);
+  if (cmd === "/plans") return sendPlans(env, id, await getCfg(env), ownerBtn);
 
   if (cmd === "/preview") {
     const cfg = await getCfg(env);
@@ -203,7 +230,8 @@ async function handle(env, msg) {
       helpHead("paid plans"),
       helpRow("/free on|off", "free users on or off"),
       helpRow("/set_free_limit 3", "free links per day"),
-      helpRow("/set_price 30 Rs 299", "set plan price"),
+      helpRow("/set_pay details", "payment details under plans"),
+      helpRow("/set_plans_photo", "photo for /plans (reply to a photo)"),
       helpRow("/addpaid ID 30", "give a paid plan"),
       helpRow("/removepaid ID", "remove a paid plan"),
       helpRow("/listpaid", "list paid users"),
@@ -285,12 +313,22 @@ async function handle(env, msg) {
   }
 
   // ---- Paid plan ----
-  if (cmd === "/set_price") {
-    if (!["7", "30", "90"].includes(a) || !b) return say("Usage: /set_price <7|30|90> <price>\nExample: /set_price 30 Rs 299");
+  if (cmd === "/set_pay") {
+    const info = text.replace(/^\S+\s*/, "").trim();
     const cfg = await getCfg(env);
-    cfg.prices[a] = text.split(/\s+/).slice(2).join(" ");
+    if (!info) return say("Usage: /set_pay <payment details>\nExample: /set_pay UPI: name@bank\nUSDT TRC20: Txxxxxxxx\n\nTo remove: /set_pay off");
+    cfg.payinfo = info.toLowerCase() === "off" ? "" : info;
     await putCfg(env, cfg);
-    return say(`Price for ${a} days: ${cfg.prices[a]}`);
+    return say(cfg.payinfo ? "Payment details saved. They will show under /plans." : "Payment details removed.");
+  }
+  if (cmd === "/set_plans_photo") {
+    const cfg = await getCfg(env);
+    if (a === "off") { cfg.plansphoto = ""; await putCfg(env, cfg); return say("Plans photo removed."); }
+    const ph = msg.reply_to_message && msg.reply_to_message.photo;
+    if (!ph) return say("Reply to a photo, then send /set_plans_photo.");
+    cfg.plansphoto = ph[ph.length - 1].file_id;
+    await putCfg(env, cfg);
+    return say("Plans photo saved. It will show with /plans.");
   }
   if (cmd === "/add_preview") {
     if (!msg.reply_to_message) return say("Reply to a sample file or message, then send /add_preview.");
@@ -399,6 +437,10 @@ export default {
       await tg(env, "setMyCommands", {
         scope: { type: "chat", chat_id: Number(env.OWNER_ID) },
         commands: [
+          { command: "start", description: smallcaps("Start the bot") },
+          { command: "plans", description: smallcaps("Paid plans and prices") },
+          { command: "preview", description: smallcaps("See a free sample") },
+          { command: "myplan", description: smallcaps("See your plan") },
           { command: "help", description: smallcaps("All admin commands") },
           { command: "genlink", description: smallcaps("Link for a replied message") },
           { command: "batch", description: smallcaps("Link for many files") },
@@ -408,7 +450,8 @@ export default {
           { command: "removepaid", description: smallcaps("Remove a paid plan") },
           { command: "listpaid", description: smallcaps("List paid users") },
           { command: "payments", description: smallcaps("Payment records") },
-          { command: "set_price", description: smallcaps("Set plan price") },
+          { command: "set_pay", description: smallcaps("Payment details for plans") },
+          { command: "set_plans_photo", description: smallcaps("Photo for the plans message") },
           { command: "add_preview", description: smallcaps("Add a free sample") },
           { command: "clear_preview", description: smallcaps("Remove all samples") },
           { command: "free", description: smallcaps("Free users on or off") },
