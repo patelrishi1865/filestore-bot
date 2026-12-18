@@ -1,0 +1,442 @@
+// File Store Bot v4 - Cloudflare Worker (English)
+// Variables: BOT_TOKEN, OWNER_ID, CHANNEL_ID, SECRET
+// KV binding: DB
+// Cron trigger (auto-delete + expiry reminders): every 5 minutes (*/5 * * * *)
+// Payments are manual: the user pays you (e.g. UPI), then an admin runs /addpaid.
+
+const DAY = 86400000;
+
+const SC = { a:"ᴀ",b:"ʙ",c:"ᴄ",d:"ᴅ",e:"ᴇ",f:"ꜰ",g:"ɢ",h:"ʜ",i:"ɪ",j:"ᴊ",k:"ᴋ",l:"ʟ",m:"ᴍ",n:"ɴ",o:"ᴏ",p:"ᴘ",q:"ǫ",r:"ʀ",s:"ꜱ",t:"ᴛ",u:"ᴜ",v:"ᴠ",w:"ᴡ",x:"x",y:"ʏ",z:"ᴢ" };
+const smallcaps = (t) => t.toLowerCase().replace(/[a-z]/g, (c) => SC[c]);
+
+
+const tg = async (env, method, body) => {
+  const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+  });
+  return r.json();
+};
+
+const sign = async (env, text) => {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(env.SECRET),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, enc.encode(text));
+  return [...new Uint8Array(mac)].slice(0, 8)
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+};
+
+const makeLink = async (env, first, last) => {
+  const me = await tg(env, "getMe");
+  const data = `${first}-${last}`;
+  return `https://t.me/${me.result.username}?start=${data}-${await sign(env, data)}`;
+};
+
+const DEFAULT_CFG = { forcesub: false, fsub: [], autodel: 0, free: true, freelimit: 3, prices: {}, previews: [] };
+const getCfg = async (env) => ({ ...DEFAULT_CFG, ...JSON.parse((await env.DB.get("cfg")) || "{}") });
+const putCfg = (env, c) => env.DB.put("cfg", JSON.stringify(c));
+
+const today = () => new Date().toISOString().slice(0, 10);
+const fmt = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+async function getAccess(env, id) {
+  const exp = Number((await env.DB.get(`p:${id}`)) || 0);
+  if (exp > Date.now()) return { paid: true, exp };
+  const used = Number((await env.DB.get(`fc:${id}:${today()}`)) || 0);
+  return { paid: false, used };
+}
+
+async function notJoined(env, cfg, uid) {
+  const out = [];
+  for (const ch of cfg.fsub) {
+    const m = await tg(env, "getChatMember", { chat_id: ch, user_id: uid });
+    if (!m.ok || ["left", "kicked"].includes(m.result.status)) out.push(ch);
+  }
+  return out;
+}
+
+async function sendPreview(env, chatId, cfg) {
+  if (!cfg.previews.length) return;
+  await tg(env, "sendMessage", { chat_id: chatId, text: "Here is a free sample:" });
+  await tg(env, "copyMessages", { chat_id: chatId, from_chat_id: env.CHANNEL_ID, message_ids: cfg.previews });
+}
+
+const plansText = (cfg) => [
+  "Paid plans:",
+  ...[7, 30, 90].map((d) => `${d} days - ${cfg.prices[d] || "price not set"}`),
+  "",
+  "To buy: pay the owner, then send your ID (use /id). The owner will activate your plan.",
+].join("\n");
+
+async function listKeys(env, prefix) {
+  const out = [];
+  let cursor;
+  do {
+    const page = await env.DB.list({ prefix, cursor });
+    out.push(...page.keys.map((k) => k.name.slice(prefix.length)));
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return out;
+}
+
+async function saveMsg(env, id, m, say) {
+  const r = await tg(env, "copyMessage", { chat_id: env.CHANNEL_ID, from_chat_id: id, message_id: m.message_id });
+  if (!r.ok) return say(`Could not save: ${r.description}`);
+  return say(await makeLink(env, r.result.message_id, r.result.message_id));
+}
+
+async function handle(env, msg) {
+  if (msg.chat.type !== "private") return;
+  const id = msg.from.id;
+  const isOwner = String(id) === String(env.OWNER_ID);
+  const isAdmin = isOwner || !!(await env.DB.get(`a:${id}`));
+  const text = msg.text || "";
+  const [cmdRaw, a, b] = text.split(/\s+/);
+  const ALIAS = { "/give_sudo": "/add_admins", "/remove_sudo": "/del_admins", "/sudolist": "/admin_list" };
+  const cmd0 = (cmdRaw || "").split("@")[0].toLowerCase();
+  const cmd = ALIAS[cmd0] || cmd0;
+  const say = (t, extra) => tg(env, "sendMessage", { chat_id: id, text: t, ...extra });
+  const ownerBtn = { reply_markup: { inline_keyboard: [[{ text: "Contact owner", url: `tg://user?id=${env.OWNER_ID}` }]] } };
+
+  if (cmd === "/id") return say(`Your ID: ${id}`);
+  if (await env.DB.get(`ban:${id}`)) return;
+  if (!(await env.DB.get(`u:${id}`))) await env.DB.put(`u:${id}`, "1");
+
+  if (cmd === "/start") {
+    if (!a) return say("Welcome! Open a file link to get your file. Use /myplan to see your plan.");
+    const [first, last, sig] = a.split("-");
+    if (sig !== (await sign(env, `${first}-${last}`))) return say("This link is invalid.");
+    const cfg = await getCfg(env);
+
+    if (cfg.forcesub && cfg.fsub.length && !isAdmin) {
+      const missing = await notJoined(env, cfg, id);
+      if (missing.length) {
+        const me = await tg(env, "getMe");
+        const rows = missing.map((ch) => [{ text: `Join ${ch}`, url: `https://t.me/${String(ch).replace("@", "")}` }]);
+        rows.push([{ text: "I have joined", url: `https://t.me/${me.result.username}?start=${a}` }]);
+        return say("Please join the channel(s) below to get the file.", { reply_markup: { inline_keyboard: rows } });
+      }
+    }
+
+    let access = { paid: true };
+    if (!isAdmin) {
+      access = await getAccess(env, id);
+      if (!access.paid) {
+        if (!cfg.free) {
+          await say("This content is for paid users only. See /plans for prices.", ownerBtn);
+          return sendPreview(env, id, cfg);
+        }
+        if (access.used >= cfg.freelimit) {
+          await say(`Your free limit for today (${cfg.freelimit}) is over. Try again tomorrow or see /plans for a paid plan.`, ownerBtn);
+          return sendPreview(env, id, cfg);
+        }
+      }
+    }
+
+    const ids = [];
+    for (let i = Number(first); i <= Number(last); i++) ids.push(i);
+    const r = await tg(env, "copyMessages", { chat_id: id, from_chat_id: env.CHANNEL_ID, message_ids: ids });
+    if (!r.ok) return say("File not found.");
+    if (!isAdmin && !access.paid) {
+      await env.DB.put(`fc:${id}:${today()}`, String(access.used + 1), { expirationTtl: 172800 });
+    }
+    if (cfg.autodel > 0) {
+      const due = String(Date.now() + cfg.autodel * 60000).padStart(14, "0");
+      await env.DB.put(`del:${due}:${id}`, JSON.stringify(r.result.map((x) => x.message_id)));
+      await say(`This file will be deleted in ${cfg.autodel} minute(s). Please save it first.`);
+    }
+    return;
+          }
+    if (cmd === "/plans") return say(plansText(await getCfg(env)), ownerBtn);
+
+  if (cmd === "/preview") {
+    const cfg = await getCfg(env);
+    if (!cfg.previews.length) return say("No sample is available right now.");
+    return sendPreview(env, id, cfg);
+  }
+
+  if (cmd === "/myplan") {
+    const cfg = await getCfg(env);
+    const ac = await getAccess(env, id);
+    if (ac.paid) return say(`Your paid plan is active until ${fmt(ac.exp)}.`);
+    if (!cfg.free) return say("You do not have a paid plan. This content is for paid users only.", ownerBtn);
+    return say(`Free plan: ${ac.used}/${cfg.freelimit} links used today. See /plans for a paid plan.`, ownerBtn);
+  }
+
+  if (cmd === "/help" && !isAdmin) {
+    return say("Commands:\n/start - welcome\n/plans - paid plans and prices\n/preview - see a free sample\n/myplan - see your plan\n/id - your Telegram ID\n\nFor help, contact the owner.", ownerBtn);
+  }
+
+  if (!isAdmin) return;
+
+  if (cmd === "/help") {
+    return say([
+      "Send any file or message = you get a link",
+      "/genlink - reply to a message to get its link",
+      "/batch <first post link> <last post link>",
+      "/users, /broadcast (reply to a message)",
+      "/add_banuser ID, /del_banuser ID, /banuser_list",
+      "/forcesub on|off, /add_fsub @channel, /del_fsub @channel, /fsub_chnl",
+      "/auto_del <minutes> (0 = off)",
+      "/free on|off, /set_free_limit <links per day>",
+      "/addpaid ID <days>, /removepaid ID, /listpaid",
+      "/set_price <7|30|90> <price> (example: /set_price 30 Rs 299)",
+      "/add_preview (reply to a sample), /clear_preview",
+      "/payments, /payments_clear (owner only)",
+      "/give_sudo ID, /remove_sudo ID (owner only), /sudolist - sudo users can upload files",
+    ].join("\n"));
+  }
+
+  if (cmd === "/genlink") {
+    if (!msg.reply_to_message) return say("Reply to the message you want a link for, then send /genlink.");
+    return saveMsg(env, id, msg.reply_to_message, say);
+  }
+
+  if (cmd === "/batch") {
+    const num = (s) => Number((s || "").split("/").pop());
+    const first = num(a), last = num(b);
+    if (!first || !last || last < first || last - first > 99) {
+      return say("Usage: /batch <first post link> <last post link> (max 100 files)");
+    }
+    return say(await makeLink(env, first, last));
+  }
+
+  if (cmd === "/users") return say(`Total users: ${(await listKeys(env, "u:")).length}`);
+
+  if (cmd === "/add_banuser" && a) { await env.DB.put(`ban:${a}`, "1"); return say("User banned."); }
+  if (cmd === "/del_banuser" && a) { await env.DB.delete(`ban:${a}`); return say("User unbanned."); }
+  if (cmd === "/banuser_list") {
+    const l = await listKeys(env, "ban:");
+    return say(l.length ? l.join("\n") : "No banned users.");
+  }
+
+  if (cmd === "/admin_list") {
+    const l = await listKeys(env, "a:");
+    return say(`Owner: ${env.OWNER_ID}\nSudo users (${l.length}):\n` + (l.length ? l.join("\n") : "None yet."));
+  }
+  if (cmd === "/add_admins" && a) {
+    if (!isOwner) return say("Only the owner can do this.");
+    await env.DB.put(`a:${a}`, "1"); return say(`User ${a} is now a sudo user and can upload files.`);
+  }
+  if (cmd === "/del_admins" && a) {
+    if (!isOwner) return say("Only the owner can do this.");
+    await env.DB.delete(`a:${a}`); return say(`User ${a} removed from the sudo list.`);
+  }
+
+  if (cmd === "/forcesub") {
+    const cfg = await getCfg(env);
+    if (a !== "on" && a !== "off") return say(`Force subscribe is ${cfg.forcesub ? "on" : "off"}.\nUse /forcesub on or /forcesub off`);
+    cfg.forcesub = a === "on"; await putCfg(env, cfg);
+    return say(`Force subscribe is now ${a}.`);
+  }
+  if (cmd === "/add_fsub" && a) {
+    const cfg = await getCfg(env);
+    if (cfg.fsub.length >= 4) return say("Maximum 4 channels.");
+    if (!cfg.fsub.includes(a)) cfg.fsub.push(a);
+    await putCfg(env, cfg);
+    return say("Channel added. The bot must be an admin in that channel.");
+  }
+  if (cmd === "/del_fsub" && a) {
+    const cfg = await getCfg(env);
+    cfg.fsub = cfg.fsub.filter((c) => c !== a); await putCfg(env, cfg);
+    return say("Channel removed.");
+  }
+  if (cmd === "/fsub_chnl") {
+    const cfg = await getCfg(env);
+    return say(cfg.fsub.length ? cfg.fsub.join("\n") : "No force subscribe channels.");
+  }
+
+  if (cmd === "/auto_del") {
+    const cfg = await getCfg(env);
+    if (a === undefined) return say(`Auto delete: ${cfg.autodel ? cfg.autodel + " minute(s)" : "off"}\nUse /auto_del 30 (0 = off)`);
+    cfg.autodel = Math.max(0, Math.min(1440, Number(a) || 0)); await putCfg(env, cfg);
+    return say(cfg.autodel ? `Files will now be deleted after ${cfg.autodel} minute(s).` : "Auto delete is off.");
+  }
+
+  // ---- Paid plan ----
+  if (cmd === "/set_price") {
+    if (!["7", "30", "90"].includes(a) || !b) return say("Usage: /set_price <7|30|90> <price>\nExample: /set_price 30 Rs 299");
+    const cfg = await getCfg(env);
+    cfg.prices[a] = text.split(/\s+/).slice(2).join(" ");
+    await putCfg(env, cfg);
+    return say(`Price for ${a} days: ${cfg.prices[a]}`);
+  }
+  if (cmd === "/add_preview") {
+    if (!msg.reply_to_message) return say("Reply to a sample file or message, then send /add_preview.");
+    const cfg = await getCfg(env);
+    if (cfg.previews.length >= 5) return say("Maximum 5 samples. Use /clear_preview first.");
+    const r = await tg(env, "copyMessage", { chat_id: env.CHANNEL_ID, from_chat_id: id, message_id: msg.reply_to_message.message_id });
+    if (!r.ok) return say(`Could not save: ${r.description}`);
+    cfg.previews.push(r.result.message_id);
+    await putCfg(env, cfg);
+    return say(`Sample added (${cfg.previews.length}/5).`);
+  }
+  if (cmd === "/clear_preview") {
+    const cfg = await getCfg(env);
+    cfg.previews = [];
+    await putCfg(env, cfg);
+    return say("All samples removed.");
+  }
+  if (cmd === "/free") {
+    const cfg = await getCfg(env);
+    if (a !== "on" && a !== "off") return say(`Free users are ${cfg.free ? "on" : "off"}.\nUse /free on or /free off`);
+    cfg.free = a === "on"; await putCfg(env, cfg);
+    return say(`Free users are now ${a}.`);
+  }
+  if (cmd === "/set_free_limit") {
+    const cfg = await getCfg(env);
+    if (!a) return say(`Free limit is ${cfg.freelimit} links per day.\nUse /set_free_limit 5`);
+    cfg.freelimit = Math.max(0, Math.min(100, Number(a) || 0)); await putCfg(env, cfg);
+    return say(`Free limit is now ${cfg.freelimit} links per day.`);
+  }
+  if (cmd === "/addpaid" && a) {
+    const days = Math.max(1, Math.min(3650, Number(b) || 30));
+    const old = Number((await env.DB.get(`p:${a}`)) || 0);
+    const exp = Math.max(old, Date.now()) + days * DAY;
+    await env.DB.put(`p:${a}`, String(exp));
+    await env.DB.put(`pay:${String(Date.now()).padStart(14, "0")}:${a}`, JSON.stringify({ days, exp, by: id }));
+    await tg(env, "sendMessage", { chat_id: a, text: `Your paid plan is now active until ${fmt(exp)}.` });
+    return say(`User ${a} now has a ${days}-day paid plan (until ${fmt(exp)}).`);
+  }
+  if (cmd === "/removepaid" && a) {
+    await env.DB.delete(`p:${a}`);
+    return say("Paid plan removed.");
+  }
+  if (cmd === "/listpaid") {
+    const ids = (await listKeys(env, "p:")).slice(0, 50);
+    const rows = [];
+    for (const u of ids) {
+      const exp = Number((await env.DB.get(`p:${u}`)) || 0);
+      if (exp > Date.now()) rows.push(`${u} - until ${fmt(exp)}`);
+    }
+    return say(rows.length ? rows.join("\n") : "No paid users right now.");
+  }
+  if (cmd === "/payments") {
+    const keys = (await listKeys(env, "pay:")).slice(-20).reverse();
+    if (!keys.length) return say("No payment records.");
+    const rows = [];
+    for (const k of keys) {
+      const [ts, uid] = k.split(":");
+      const v = JSON.parse((await env.DB.get(`pay:${k}`)) || "{}");
+      rows.push(`${fmt(Number(ts))} | ${uid} | ${v.days} days`);
+    }
+    return say(rows.join("\n"));
+  }
+  if (cmd === "/payments_clear") {
+    if (!isOwner) return say("Only the owner can do this.");
+    const keys = await listKeys(env, "pay:");
+    for (const k of keys) await env.DB.delete(`pay:${k}`);
+    return say(`${keys.length} record(s) cleared.`);
+      }
+    if (cmd === "/broadcast") {
+    if (!msg.reply_to_message) return say("Reply to the message you want to send, then send /broadcast.");
+    const page = await env.DB.list({ prefix: "u:", limit: 40, cursor: a });
+    let sent = 0;
+    for (const k of page.keys) {
+      const r = await tg(env, "copyMessage", {
+        chat_id: k.name.slice(2), from_chat_id: id, message_id: msg.reply_to_message.message_id,
+      });
+      if (r.ok) sent++;
+    }
+    return say(page.list_complete ? `Sent to ${sent} users. Done.`
+      : `Sent to ${sent} users. To continue, reply to the same message with:\n/broadcast ${page.cursor}`);
+  }
+
+  if (cmd && cmd.startsWith("/")) return say("Unknown command. Send /help to see the commands.");
+
+  return saveMsg(env, id, msg, say);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/setup") {
+      if (url.searchParams.get("key") !== env.SECRET) return new Response("Wrong key", { status: 403 });
+      const r = await tg(env, "setWebhook", { url: `${url.origin}/hook`, secret_token: env.SECRET });
+
+      // Menu button commands
+      await tg(env, "setMyCommands", { commands: [
+        { command: "start", description: smallcaps("Start the bot") },
+        { command: "plans", description: smallcaps("Paid plans and prices") },
+        { command: "preview", description: smallcaps("See a free sample") },
+        { command: "myplan", description: smallcaps("See your plan") },
+        { command: "help", description: smallcaps("Help and contact owner") },
+        { command: "id", description: smallcaps("Your Telegram ID") },
+      ] });
+      await tg(env, "setMyCommands", {
+        scope: { type: "chat", chat_id: Number(env.OWNER_ID) },
+        commands: [
+          { command: "help", description: smallcaps("All admin commands") },
+          { command: "genlink", description: smallcaps("Link for a replied message") },
+          { command: "batch", description: smallcaps("Link for many files") },
+          { command: "users", description: smallcaps("Total users") },
+          { command: "broadcast", description: smallcaps("Send to all users") },
+          { command: "addpaid", description: smallcaps("Give a paid plan") },
+          { command: "removepaid", description: smallcaps("Remove a paid plan") },
+          { command: "listpaid", description: smallcaps("List paid users") },
+          { command: "payments", description: smallcaps("Payment records") },
+          { command: "set_price", description: smallcaps("Set plan price") },
+          { command: "add_preview", description: smallcaps("Add a free sample") },
+          { command: "clear_preview", description: smallcaps("Remove all samples") },
+          { command: "free", description: smallcaps("Free users on or off") },
+          { command: "set_free_limit", description: smallcaps("Free links per day") },
+          { command: "forcesub", description: smallcaps("Force subscribe on or off") },
+          { command: "add_fsub", description: smallcaps("Add force subscribe channel") },
+          { command: "del_fsub", description: smallcaps("Remove force subscribe channel") },
+          { command: "fsub_chnl", description: smallcaps("List force subscribe channels") },
+          { command: "auto_del", description: smallcaps("Auto delete timer") },
+          { command: "add_banuser", description: smallcaps("Ban a user") },
+          { command: "del_banuser", description: smallcaps("Unban a user") },
+          { command: "banuser_list", description: smallcaps("List banned users") },
+          { command: "give_sudo", description: smallcaps("Give sudo access to a user") },
+          { command: "remove_sudo", description: smallcaps("Remove a user from sudo") },
+          { command: "sudolist", description: smallcaps("List sudo users") },
+        ],
+      });
+      return new Response(JSON.stringify(r));
+    }
+
+    if (url.pathname === "/hook" &&
+        request.headers.get("X-Telegram-Bot-Api-Secret-Token") === env.SECRET) {
+      const update = await request.json();
+      try {
+        if (update.message) await handle(env, update.message);
+      } catch (e) {
+        console.log(e.message);
+      }
+    }
+    return new Response("OK");
+  },
+
+  // Runs on the cron schedule: deletes files whose time is up, and sends expiry reminders once a day
+  async scheduled(event, env) {
+    const now = String(Date.now()).padStart(14, "0");
+    const page = await env.DB.list({ prefix: "del:", limit: 50 });
+    for (const k of page.keys) {
+      const [, due, chat] = k.name.split(":");
+      if (due > now) break;
+      const ids = JSON.parse((await env.DB.get(k.name)) || "[]");
+      if (ids.length) await tg(env, "deleteMessages", { chat_id: chat, message_ids: ids });
+      await env.DB.delete(k.name);
+    }
+
+    // Expiry reminders: users whose plan ends within 2 days
+    const day = today();
+    if ((await env.DB.get("rem:last")) === day) return;
+    const users = await listKeys(env, "p:");
+    let checked = 0, finished = true;
+    for (const u of users) {
+      if (checked >= 20) { finished = false; break; }
+      checked++;
+      const exp = Number((await env.DB.get(`p:${u}`)) || 0);
+      if (exp <= Date.now() || exp - Date.now() > 2 * DAY) continue;
+      if ((await env.DB.get(`rm:${u}`)) === String(exp)) continue;
+      await tg(env, "sendMessage", { chat_id: u, text: `Reminder: your paid plan ends on ${fmt(exp)}. See /plans and contact the owner to renew.` });
+      await env.DB.put(`rm:${u}`, String(exp), { expirationTtl: 864000 });
+    }
+    if (finished) await env.DB.put("rem:last", day);
+  },
+};
