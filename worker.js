@@ -70,6 +70,9 @@ const plansText = (cfg) => [
   "To buy: pay the owner, then send your ID (use /id). The owner will activate your plan.",
 ].join("\n");
 
+const helpRow = (c, d) => `${c} - ${smallcaps(d)}`;
+const helpHead = (h) => `\n◈ ${smallcaps(h)}`;
+
 async function listKeys(env, prefix) {
   const out = [];
   let cursor;
@@ -148,8 +151,9 @@ async function handle(env, msg) {
       await say(`This file will be deleted in ${cfg.autodel} minute(s). Please save it first.`);
     }
     return;
-          }
-    if (cmd === "/plans") return say(plansText(await getCfg(env)), ownerBtn);
+  }
+
+  if (cmd === "/plans") return say(plansText(await getCfg(env)), ownerBtn);
 
   if (cmd === "/preview") {
     const cfg = await getCfg(env);
@@ -166,27 +170,52 @@ async function handle(env, msg) {
   }
 
   if (cmd === "/help" && !isAdmin) {
-    return say("Commands:\n/start - welcome\n/plans - paid plans and prices\n/preview - see a free sample\n/myplan - see your plan\n/id - your Telegram ID\n\nFor help, contact the owner.", ownerBtn);
+    return say([
+      helpHead("commands"),
+      helpRow("/start", "start the bot"),
+      helpRow("/plans", "paid plans and prices"),
+      helpRow("/preview", "see a free sample"),
+      helpRow("/myplan", "see your plan"),
+      helpRow("/id", "your telegram id"),
+    ].join("\n").trim(), ownerBtn);
   }
 
   if (!isAdmin) return;
 
   if (cmd === "/help") {
     return say([
-      "Send any file or message = you get a link",
-      "/genlink - reply to a message to get its link",
-      "/batch <first post link> <last post link>",
-      "/users, /broadcast (reply to a message)",
-      "/add_banuser ID, /del_banuser ID, /banuser_list",
-      "/forcesub on|off, /add_fsub @channel, /del_fsub @channel, /fsub_chnl",
-      "/auto_del <minutes> (0 = off)",
-      "/free on|off, /set_free_limit <links per day>",
-      "/addpaid ID <days>, /removepaid ID, /listpaid",
-      "/set_price <7|30|90> <price> (example: /set_price 30 Rs 299)",
-      "/add_preview (reply to a sample), /clear_preview",
-      "/payments, /payments_clear (owner only)",
-      "/give_sudo ID, /remove_sudo ID (owner only), /sudolist - sudo users can upload files",
-    ].join("\n"));
+      helpHead("files"),
+      helpRow("send any file", "get a link for it"),
+      helpRow("/genlink", "link for a replied message"),
+      helpRow("/batch first last", "link for many files"),
+      helpRow("/auto_del 30", "auto delete timer (0 = off)"),
+      helpHead("users"),
+      helpRow("/users", "total users"),
+      helpRow("/broadcast", "send to all (reply to a message)"),
+      helpRow("/add_banuser ID", "ban a user"),
+      helpRow("/del_banuser ID", "unban a user"),
+      helpRow("/banuser_list", "list banned users"),
+      helpHead("force subscribe"),
+      helpRow("/forcesub on|off", "turn on or off"),
+      helpRow("/add_fsub @channel", "add a channel"),
+      helpRow("/del_fsub @channel", "remove a channel"),
+      helpRow("/fsub_chnl", "list channels"),
+      helpHead("paid plans"),
+      helpRow("/free on|off", "free users on or off"),
+      helpRow("/set_free_limit 3", "free links per day"),
+      helpRow("/set_price 30 Rs 299", "set plan price"),
+      helpRow("/addpaid ID 30", "give a paid plan"),
+      helpRow("/removepaid ID", "remove a paid plan"),
+      helpRow("/listpaid", "list paid users"),
+      helpRow("/payments", "payment records"),
+      helpRow("/add_preview", "add a free sample (reply)"),
+      helpRow("/clear_preview", "remove all samples"),
+      helpHead("sudo (owner only)"),
+      helpRow("/give_sudo ID", "give sudo access"),
+      helpRow("/remove_sudo ID", "remove sudo access"),
+      helpRow("/sudolist", "list sudo users"),
+      helpRow("/payments_clear", "clear payment records"),
+    ].join("\n").trim());
   }
 
   if (cmd === "/genlink") {
@@ -329,8 +358,9 @@ async function handle(env, msg) {
     const keys = await listKeys(env, "pay:");
     for (const k of keys) await env.DB.delete(`pay:${k}`);
     return say(`${keys.length} record(s) cleared.`);
-      }
-    if (cmd === "/broadcast") {
+  }
+
+  if (cmd === "/broadcast") {
     if (!msg.reply_to_message) return say("Reply to the message you want to send, then send /broadcast.");
     const page = await env.DB.list({ prefix: "u:", limit: 40, cursor: a });
     let sent = 0;
