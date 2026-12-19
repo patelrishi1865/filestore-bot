@@ -34,7 +34,7 @@ const makeLink = async (env, first, last) => {
   return `https://t.me/${me.result.username}?start=${data}-${await sign(env, data)}`;
 };
 
-const DEFAULT_CFG = { forcesub: false, fsub: [], autodel: 0, free: true, freelimit: 3, prices: {}, previews: [], payinfo: "", plansphoto: "", protect: false, welcome: "" };
+const DEFAULT_CFG = { forcesub: false, fsub: [], autodel: 0, free: true, freelimit: 3, prices: {}, previews: [], payinfo: "", plansphoto: "", protect: false, welcome: "", startphoto: "" };
 const getCfg = async (env) => ({ ...DEFAULT_CFG, ...JSON.parse((await env.DB.get("cfg")) || "{}") });
 const putCfg = (env, c) => env.DB.put("cfg", JSON.stringify(c));
 
@@ -128,6 +128,42 @@ async function sendPlans(env, id, cfg, extra) {
   return tg(env, "sendMessage", { chat_id: id, text, ...extra });
 }
 
+const DEFAULT_WELCOME = [
+  "✦ Wᴇʟᴄᴏᴍᴇ ᴛᴏ ᴛʜᴇ Fɪʟᴇ Vᴀᴜʟᴛ ✦",
+  "",
+  "Hᴇʏ {name}! 👋",
+  "Yᴏᴜʀ ꜰᴀꜱᴛ & ꜱᴇᴄᴜʀᴇ ꜰɪʟᴇ ꜱʜᴀʀɪɴɢ ʙᴏᴛ.",
+  "",
+  "◈ Oᴘᴇɴ ᴀɴʏ ꜰɪʟᴇ ʟɪɴᴋ ᴀɴᴅ ɢᴇᴛ ʏᴏᴜʀ ꜰɪʟᴇꜱ ɪɴꜱᴛᴀɴᴛʟʏ.",
+  "◈ Sᴀᴍᴘʟᴇ ʙᴇꜰᴏʀᴇ ʏᴏᴜ ʙᴜʏ, ɴᴏ ʀɪꜱᴋ.",
+  "◈ Pʀᴇᴍɪᴜᴍ ᴘʟᴀɴꜱ ꜰʀᴏᴍ 1 ᴡᴇᴇᴋ ᴛᴏ 12 ᴍᴏɴᴛʜꜱ.",
+  "",
+  "🎁 Nᴇᴡ ʜᴇʀᴇ? Fɪʀꜱᴛ-ᴛɪᴍᴇ ᴏꜰꜰᴇʀ!",
+  "➥ Gᴇᴛ 20% ᴏꜰꜰ ʏᴏᴜʀ ꜰɪʀꜱᴛ ᴘʟᴀɴ.",
+  "➥ Sᴇɴᴅ /redeem WELCOME20 ᴛᴏ ᴄʟᴀɪᴍ ɪᴛ.",
+  "",
+  "━━━━━━━━━━━━━━",
+  "≡ Tᴀᴘ ᴀ ʙᴜᴛᴛᴏɴ ʙᴇʟᴏᴡ ᴛᴏ ɢᴇᴛ ꜱᴛᴀʀᴛᴇᴅ.",
+].join("\n");
+
+const startKb = (env) => ({
+  reply_markup: { inline_keyboard: [
+    [{ text: smallcaps("Plans & prices"), callback_data: "plans" }, { text: smallcaps("Free sample"), callback_data: "preview" }],
+    [{ text: smallcaps("My plan"), callback_data: "myplan" }, { text: smallcaps("Contact owner"), url: `tg://user?id=${env.OWNER_ID}` }],
+  ] },
+});
+
+async function sendWelcome(env, id, name, cfg) {
+  const text = (cfg.welcome || DEFAULT_WELCOME).split("{name}").join(name);
+  const photo = cfg.startphoto || cfg.plansphoto;
+  const kb = startKb(env);
+  if (photo) {
+    if (text.length <= 1000) return tg(env, "sendPhoto", { chat_id: id, photo, caption: text, ...kb });
+    await tg(env, "sendPhoto", { chat_id: id, photo });
+  }
+  return tg(env, "sendMessage", { chat_id: id, text, ...kb });
+}
+
 async function handleCb(env, cq) {
   const id = cq.from.id;
   await tg(env, "answerCallbackQuery", { callback_query_id: cq.id });
@@ -138,6 +174,14 @@ async function handleCb(env, cq) {
     return sendPreview(env, id, cfg);
   }
   if (cq.data === "plans") return sendPlans(env, id, cfg, plansKb(env));
+  if (cq.data === "myplan") {
+    const ac = await getAccess(env, id);
+    let t;
+    if (ac.paid) t = `Your paid plan is active until ${fmtT(ac.exp)}.`;
+    else if (!cfg.free) t = "You do not have a paid plan. This content is for paid users only.";
+    else t = `Free plan: ${ac.used}/${cfg.freelimit} links used today. See /plans for a paid plan.`;
+    return tg(env, "sendMessage", { chat_id: id, text: t });
+  }
 }
 
 const helpRow = (c, d) => `${c} - ${smallcaps(d)}`;
@@ -178,7 +222,7 @@ async function handle(env, msg) {
   if (!(await env.DB.get(`u:${id}`))) await env.DB.put(`u:${id}`, "1");
 
   if (cmd === "/start") {
-    if (!a) { const c0 = await getCfg(env); return say(c0.welcome || "Welcome! Open a file link to get your file. Use /myplan to see your plan."); }
+    if (!a) return sendWelcome(env, id, msg.from.first_name || "there", await getCfg(env));
     const [first, last, sig] = a.split("-");
     if (sig !== (await sign(env, `${first}-${last}`))) return say("This link is invalid.");
     const cfg = await getCfg(env);
@@ -300,7 +344,8 @@ async function handle(env, msg) {
       helpRow("/coupon_del NAME", "remove a coupon"),
       helpRow("/coupon_list", "list coupons"),
       helpRow("/protect on|off", "block forward and save"),
-      helpRow("/set_welcome text", "change the welcome message"),
+      helpRow("/set_welcome text", "change the welcome text ({name} = user name)"),
+      helpRow("/set_start_photo", "photo for /start (reply to a photo)"),
       helpRow("/broadcast_expired", "message expired users (reply)"),
       helpRow("/clicks link", "how many times a link opened"),
       helpRow("/top_links", "most opened links"),
@@ -387,7 +432,7 @@ async function handle(env, msg) {
   }
   if (cmd === "/set_welcome") {
     const info = text.replace(/^\S+\s*/, "").trim();
-    if (!info) return say("Usage: /set_welcome <message>\nTo reset: /set_welcome off");
+    if (!info) return say("Usage: /set_welcome <message>\nUse {name} for the user's name.\nTo reset: /set_welcome off");
     const cfg = await getCfg(env);
     cfg.welcome = info.toLowerCase() === "off" ? "" : info;
     await putCfg(env, cfg);
@@ -452,6 +497,15 @@ async function handle(env, msg) {
     cfg.payinfo = info.toLowerCase() === "off" ? "" : info;
     await putCfg(env, cfg);
     return say(cfg.payinfo ? "Payment details saved. They will show under /plans." : "Payment details removed.");
+  }
+  if (cmd === "/set_start_photo") {
+    const cfg = await getCfg(env);
+    if (a === "off") { cfg.startphoto = ""; await putCfg(env, cfg); return say("Welcome photo removed."); }
+    const ph = msg.reply_to_message && msg.reply_to_message.photo;
+    if (!ph) return say("Reply to a photo, then send /set_start_photo.");
+    cfg.startphoto = ph[ph.length - 1].file_id;
+    await putCfg(env, cfg);
+    return say("Welcome photo saved. It will show with /start.");
   }
   if (cmd === "/set_plans_photo") {
     const cfg = await getCfg(env);
@@ -596,6 +650,7 @@ export default {
           { command: "coupon_list", description: smallcaps("List coupons") },
           { command: "protect", description: smallcaps("Block forward and save") },
           { command: "set_welcome", description: smallcaps("Change the welcome message") },
+          { command: "set_start_photo", description: smallcaps("Photo for the welcome message") },
           { command: "broadcast_expired", description: smallcaps("Message expired users") },
           { command: "clicks", description: smallcaps("Opens of one link") },
           { command: "top_links", description: smallcaps("Most opened links") },
