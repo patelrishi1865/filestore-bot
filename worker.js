@@ -128,40 +128,52 @@ async function sendPlans(env, id, cfg, extra) {
   return tg(env, "sendMessage", { chat_id: id, text, ...extra });
 }
 
-const DEFAULT_WELCOME = [
-  "✦ Wᴇʟᴄᴏᴍᴇ ᴛᴏ ᴛʜᴇ Fɪʟᴇ Vᴀᴜʟᴛ ✦",
-  "",
-  "Hᴇʏ {name}! 👋",
-  "Yᴏᴜʀ ꜰᴀꜱᴛ & ꜱᴇᴄᴜʀᴇ ꜰɪʟᴇ ꜱʜᴀʀɪɴɢ ʙᴏᴛ.",
-  "",
-  "◈ Oᴘᴇɴ ᴀɴʏ ꜰɪʟᴇ ʟɪɴᴋ ᴀɴᴅ ɢᴇᴛ ʏᴏᴜʀ ꜰɪʟᴇꜱ ɪɴꜱᴛᴀɴᴛʟʏ.",
-  "◈ Sᴀᴍᴘʟᴇ ʙᴇꜰᴏʀᴇ ʏᴏᴜ ʙᴜʏ, ɴᴏ ʀɪꜱᴋ.",
-  "◈ Pʀᴇᴍɪᴜᴍ ᴘʟᴀɴꜱ ꜰʀᴏᴍ 1 ᴡᴇᴇᴋ ᴛᴏ 12 ᴍᴏɴᴛʜꜱ.",
-  "",
-  "🎁 Nᴇᴡ ʜᴇʀᴇ? Fɪʀꜱᴛ-ᴛɪᴍᴇ ᴏꜰꜰᴇʀ!",
-  "➥ Gᴇᴛ 20% ᴏꜰꜰ ʏᴏᴜʀ ꜰɪʀꜱᴛ ᴘʟᴀɴ.",
-  "➥ Sᴇɴᴅ /redeem WELCOME20 ᴛᴏ ᴄʟᴀɪᴍ ɪᴛ.",
-  "",
-  "━━━━━━━━━━━━━━",
-  "≡ Tᴀᴘ ᴀ ʙᴜᴛᴛᴏɴ ʙᴇʟᴏᴡ ᴛᴏ ɢᴇᴛ ꜱᴛᴀʀᴛᴇᴅ.",
-].join("\n");
+const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 const startKb = (env) => ({
   reply_markup: { inline_keyboard: [
-    [{ text: smallcaps("Plans & prices"), callback_data: "plans" }, { text: smallcaps("Free sample"), callback_data: "preview" }],
-    [{ text: smallcaps("My plan"), callback_data: "myplan" }, { text: smallcaps("Contact owner"), url: `tg://user?id=${env.OWNER_ID}` }],
+    [{ text: smallcaps("Premium plans & prices"), callback_data: "plans" }],
+    [{ text: smallcaps("Free sample"), callback_data: "preview" }, { text: smallcaps("My plan"), callback_data: "myplan" }],
+    [{ text: smallcaps("Contact owner"), url: `tg://user?id=${env.OWNER_ID}` }],
   ] },
 });
 
-async function sendWelcome(env, id, name, cfg) {
-  const text = (cfg.welcome || DEFAULT_WELCOME).split("{name}").join(name);
+async function ownerName(env) {
+  let n = await env.DB.get("ownername");
+  if (!n) {
+    const r = await tg(env, "getChat", { chat_id: env.OWNER_ID });
+    n = (r.ok && r.result && (r.result.first_name || r.result.title)) || "Owner";
+    if (r.ok) await env.DB.put("ownername", n);
+  }
+  return n;
+}
+
+async function sendWelcome(env, id, name, cfg, isAdmin) {
   const photo = cfg.startphoto || cfg.plansphoto;
-  const kb = startKb(env);
+  const extra = { ...startKb(env) };
+  let text;
+  if (cfg.welcome) {
+    text = cfg.welcome.split("{name}").join(name);
+  } else {
+    const ac = await getAccess(env, id);
+    const plan = isAdmin ? "Oᴡɴᴇʀ / Sᴜᴅᴏ" : ac.paid ? `Pʀᴇᴍɪᴜᴍ (ᴜɴᴛɪʟ ${fmtT(ac.exp)})` : "Fʀᴇᴇ";
+    const links = isAdmin || ac.paid ? "Uɴʟɪᴍɪᴛᴇᴅ" : cfg.free ? `${ac.used}/${cfg.freelimit}` : "Pᴀɪᴅ ᴏɴʟʏ";
+    const owner = await ownerName(env);
+    text = [
+      "<blockquote>➲ <b>Fɪʟᴇ Vᴀᴜʟᴛ Pʀᴇᴍɪᴜᴍ</b></blockquote>",
+      "<blockquote>◉ Fᴀꜱᴛ ꜰɪʟᴇ ꜱʜᴀʀɪɴɢ ʙᴏᴛ ᴡɪᴛʜ ꜱᴀᴍᴘʟᴇꜱ, ᴘʀᴇᴍɪᴜᴍ ᴘʟᴀɴꜱ ᴀɴᴅ ɪɴꜱᴛᴀɴᴛ ᴅᴇʟɪᴠᴇʀʏ.</blockquote>",
+      "<blockquote>➲ <b>Kᴇʏ ꜰᴇᴀᴛᴜʀᴇꜱ:</b>\n◉ Oᴘᴇɴ ᴀɴʏ ʟɪɴᴋ, ɢᴇᴛ ꜰɪʟᴇꜱ ɪɴꜱᴛᴀɴᴛʟʏ\n◉ Fʀᴇᴇ ꜱᴀᴍᴘʟᴇ ʙᴇꜰᴏʀᴇ ʏᴏᴜ ʙᴜʏ\n◉ Pʀᴇᴍɪᴜᴍ ᴘʟᴀɴꜱ ꜰʀᴏᴍ 1 ᴡᴇᴇᴋ\n◉ Pʀᴏᴛᴇᴄᴛᴇᴅ ꜰɪʟᴇꜱ ᴀɴᴅ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ</blockquote>",
+      `<blockquote>➲ <b>Uꜱᴇʀ ɪɴꜰᴏ:</b>\n◉ Uꜱᴇʀ: ${esc(name)}\n◉ ID: <code>${id}</code>\n◉ Pʟᴀɴ: ${plan}\n◉ Lɪɴᴋꜱ ᴜꜱᴇᴅ ᴛᴏᴅᴀʏ: ${links}</blockquote>`,
+      "<blockquote>≡ Nᴇᴡ ʜᴇʀᴇ? Uꜱᴇ /redeem WELCOME20 ꜰᴏʀ 20% ᴏꜰꜰ ʏᴏᴜʀ ꜰɪʀꜱᴛ ᴘʟᴀɴ.</blockquote>",
+      `<blockquote>≡ Mᴀɪɴᴛᴀɪɴᴇᴅ ʙʏ: <a href="tg://user?id=${env.OWNER_ID}">${esc(owner)}</a></blockquote>`,
+    ].join("\n");
+    extra.parse_mode = "HTML";
+  }
   if (photo) {
-    if (text.length <= 1000) return tg(env, "sendPhoto", { chat_id: id, photo, caption: text, ...kb });
+    if (text.length <= 1000) return tg(env, "sendPhoto", { chat_id: id, photo, caption: text, ...extra });
     await tg(env, "sendPhoto", { chat_id: id, photo });
   }
-  return tg(env, "sendMessage", { chat_id: id, text, ...kb });
+  return tg(env, "sendMessage", { chat_id: id, text, ...extra });
 }
 
 async function handleCb(env, cq) {
@@ -222,7 +234,7 @@ async function handle(env, msg) {
   if (!(await env.DB.get(`u:${id}`))) await env.DB.put(`u:${id}`, "1");
 
   if (cmd === "/start") {
-    if (!a) return sendWelcome(env, id, msg.from.first_name || "there", await getCfg(env));
+    if (!a) return sendWelcome(env, id, msg.from.first_name || "there", await getCfg(env), isAdmin);
     const [first, last, sig] = a.split("-");
     if (sig !== (await sign(env, `${first}-${last}`))) return say("This link is invalid.");
     const cfg = await getCfg(env);
