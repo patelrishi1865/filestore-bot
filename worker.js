@@ -34,12 +34,23 @@ const makeLink = async (env, first, last) => {
   return `https://t.me/${me.result.username}?start=${data}-${await sign(env, data)}`;
 };
 
-const DEFAULT_CFG = { forcesub: false, fsub: [], autodel: 0, free: true, freelimit: 3, prices: {}, previews: [], payinfo: "", plansphoto: "" };
+const DEFAULT_CFG = { forcesub: false, fsub: [], autodel: 0, free: true, freelimit: 3, prices: {}, previews: [], payinfo: "", plansphoto: "", protect: false, welcome: "" };
 const getCfg = async (env) => ({ ...DEFAULT_CFG, ...JSON.parse((await env.DB.get("cfg")) || "{}") });
 const putCfg = (env, c) => env.DB.put("cfg", JSON.stringify(c));
 
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (ms) => new Date(ms).toISOString().slice(0, 10);
+const fmtT = (ms) => new Date(ms + 19800000).toISOString().slice(0, 16).replace("T", " ") + " IST";
+const UNITS = { s: 1e3, sec: 1e3, secs: 1e3, second: 1e3, seconds: 1e3, m: 6e4, min: 6e4, mins: 6e4, minute: 6e4, minutes: 6e4, h: 36e5, hr: 36e5, hrs: 36e5, hour: 36e5, hours: 36e5, d: DAY, day: DAY, days: DAY, w: 7 * DAY, week: 7 * DAY, weeks: 7 * DAY, mo: 30 * DAY, month: 30 * DAY, months: 30 * DAY, y: 365 * DAY, year: 365 * DAY, years: 365 * DAY };
+function parseDuration(parts) {
+  const m = parts.join(" ").trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*([a-z]*)$/);
+  if (!m) return null;
+  const unit = m[2] || "d";
+  if (!UNITS[unit]) return null;
+  const ms = Math.round(Number(m[1]) * UNITS[unit]);
+  if (ms < 1000 || ms > 3650 * DAY) return null;
+  return { ms, label: `${m[1]} ${m[2] || "days"}` };
+}
 
 async function getAccess(env, id) {
   const exp = Number((await env.DB.get(`p:${id}`)) || 0);
@@ -63,14 +74,25 @@ async function sendPreview(env, chatId, cfg) {
   await tg(env, "copyMessages", { chat_id: chatId, from_chat_id: env.CHANNEL_ID, message_ids: cfg.previews });
 }
 
-const PLANS_TEXT = [
+const PLAN_ROWS = [
+  ["➥", 80, "1", "1 Wᴇᴇᴋ", ""],
+  ["➤", 150, "1.80", "1 Mᴏɴᴛʜ", ""],
+  ["➥", 250, "3", "3 Mᴏɴᴛʜꜱ", " (Bᴇꜱᴛ Dᴇᴀʟ!)"],
+  ["➤", 450, "5.50", "6 Mᴏɴᴛʜꜱ", ""],
+  ["➥", 800, "10", "12 Mᴏɴᴛʜꜱ", " (Mᴀxɪᴍᴜᴍ Sᴀᴠɪɴɢꜱ!)"],
+];
+const money = (inr, usd, pct) => {
+  if (!pct) return `₹${inr} / $${usd}`;
+  const i2 = Math.round((inr * (100 - pct)) / 100);
+  const u2 = Number(((Number(usd) * (100 - pct)) / 100).toFixed(2));
+  const u2s = Number.isInteger(u2) ? String(u2) : u2.toFixed(2);
+  return `₹${inr} → ₹${i2} / $${usd} → $${u2s}`;
+};
+const plansText = (pct, name) => [
   "Pʀᴇᴍɪᴜᴍ Pʟᴀɴꜱ:",
+  ...(pct ? ["", `🎟 Cᴏᴜᴘᴏɴ ${name}: ${pct}% Oꜰꜰ`] : []),
   "",
-  "➥ ₹80 / $1 – 1 Wᴇᴇᴋ",
-  "➤ ₹150 / $1.80 – 1 Mᴏɴᴛʜ",
-  "➥ ₹250 / $3 – 3 Mᴏɴᴛʜꜱ (Bᴇꜱᴛ Dᴇᴀʟ!)",
-  "➤ ₹450 / $5.50 – 6 Mᴏɴᴛʜꜱ",
-  "➥ ₹800 / $10 – 12 Mᴏɴᴛʜꜱ (Mᴀxɪᴍᴜᴍ Sᴀᴠɪɴɢꜱ!)",
+  ...PLAN_ROWS.map(([ic, inr, usd, label, note]) => `${ic} ${money(inr, usd, pct)} – ${label}${note}`),
   "",
   "›› Wʜʏ Gᴏ Pʀᴇᴍɪᴜᴍ?",
   "›› Exᴄʟᴜꜱɪᴠᴇ Dɪꜱᴄᴏᴜɴᴛꜱ – Bᴇꜱᴛ Vᴀʟᴜᴇ Fᴏʀ Mᴏɴᴇʏ",
@@ -80,14 +102,23 @@ const PLANS_TEXT = [
   "─────────────────────",
   "Bᴇꜱᴛ Pʀᴇᴍɪᴜᴍ Pᴀᴄᴋᴀɢᴇ ~",
   "─────────────────────",
-  "• Pʀɪᴄᴇ: ₹510 / $6.8",
+  `• Pʀɪᴄᴇ: ${money(510, "6.8", pct)}`,
   "• Dᴜʀᴀᴛɪᴏɴ: 9 Mᴏɴᴛʜꜱ",
   "─────────────────────",
   "💳 Uɴʟᴏᴄᴋ Pʀᴇᴍɪᴜᴍ Aᴄᴄᴇꜱꜱ Tᴏᴅᴀʏ Aɴᴅ Eɴᴊᴏʏ Uɴʟɪᴍɪᴛᴇᴅ Aᴄᴄᴇꜱꜱ!",
 ].join("\n");
 
+const plansKb = (env) => ({
+  reply_markup: { inline_keyboard: [[
+    { text: smallcaps("Buy now"), url: `tg://user?id=${env.OWNER_ID}` },
+    { text: smallcaps("Sample"), callback_data: "preview" },
+  ]] },
+});
+
 async function sendPlans(env, id, cfg, extra) {
-  const text = cfg.payinfo ? `${PLANS_TEXT}\n\n${cfg.payinfo}` : PLANS_TEXT;
+  const cp = JSON.parse((await env.DB.get(`cp:${id}`)) || "null");
+  const base = plansText(cp ? cp.pct : 0, cp ? cp.name : "");
+  const text = cfg.payinfo ? `${base}\n\n${cfg.payinfo}` : base;
   if (cfg.plansphoto) {
     if (text.length <= 1000) {
       return tg(env, "sendPhoto", { chat_id: id, photo: cfg.plansphoto, caption: text, ...extra });
@@ -95,6 +126,18 @@ async function sendPlans(env, id, cfg, extra) {
     await tg(env, "sendPhoto", { chat_id: id, photo: cfg.plansphoto });
   }
   return tg(env, "sendMessage", { chat_id: id, text, ...extra });
+}
+
+async function handleCb(env, cq) {
+  const id = cq.from.id;
+  await tg(env, "answerCallbackQuery", { callback_query_id: cq.id });
+  if (await env.DB.get(`ban:${id}`)) return;
+  const cfg = await getCfg(env);
+  if (cq.data === "preview") {
+    if (!cfg.previews.length) return tg(env, "sendMessage", { chat_id: id, text: "No sample is available right now." });
+    return sendPreview(env, id, cfg);
+  }
+  if (cq.data === "plans") return sendPlans(env, id, cfg, plansKb(env));
 }
 
 const helpRow = (c, d) => `${c} - ${smallcaps(d)}`;
@@ -135,7 +178,7 @@ async function handle(env, msg) {
   if (!(await env.DB.get(`u:${id}`))) await env.DB.put(`u:${id}`, "1");
 
   if (cmd === "/start") {
-    if (!a) return say("Welcome! Open a file link to get your file. Use /myplan to see your plan.");
+    if (!a) { const c0 = await getCfg(env); return say(c0.welcome || "Welcome! Open a file link to get your file. Use /myplan to see your plan."); }
     const [first, last, sig] = a.split("-");
     if (sig !== (await sign(env, `${first}-${last}`))) return say("This link is invalid.");
     const cfg = await getCfg(env);
@@ -167,8 +210,12 @@ async function handle(env, msg) {
 
     const ids = [];
     for (let i = Number(first); i <= Number(last); i++) ids.push(i);
-    const r = await tg(env, "copyMessages", { chat_id: id, from_chat_id: env.CHANNEL_ID, message_ids: ids });
+    const r = await tg(env, "copyMessages", { chat_id: id, from_chat_id: env.CHANNEL_ID, message_ids: ids, protect_content: !!cfg.protect && !isAdmin });
     if (!r.ok) return say("File not found.");
+    if (!isAdmin) {
+      const lk = `lc:${first}-${last}`;
+      await env.DB.put(lk, String(Number((await env.DB.get(lk)) || 0) + 1));
+    }
     if (!isAdmin && !access.paid) {
       await env.DB.put(`fc:${id}:${today()}`, String(access.used + 1), { expirationTtl: 172800 });
     }
@@ -180,7 +227,17 @@ async function handle(env, msg) {
     return;
   }
 
-  if (cmd === "/plans") return sendPlans(env, id, await getCfg(env), ownerBtn);
+  if (cmd === "/plans") return sendPlans(env, id, await getCfg(env), plansKb(env));
+
+  if (cmd === "/redeem") {
+    const name = (a || "").toUpperCase();
+    if (!name) return say("Usage: /redeem CODE");
+    const c = JSON.parse((await env.DB.get(`cpn:${name}`)) || "null");
+    if (!c || (c.left !== null && c.left <= 0)) return say("This coupon is invalid or finished.");
+    if (c.left !== null) { c.left -= 1; await env.DB.put(`cpn:${name}`, JSON.stringify(c)); }
+    await env.DB.put(`cp:${id}`, JSON.stringify({ name, pct: c.pct }));
+    return say(`Coupon ${name} applied: ${c.pct}% off. Send /plans to see your new prices.`);
+  }
 
   if (cmd === "/preview") {
     const cfg = await getCfg(env);
@@ -191,7 +248,7 @@ async function handle(env, msg) {
   if (cmd === "/myplan") {
     const cfg = await getCfg(env);
     const ac = await getAccess(env, id);
-    if (ac.paid) return say(`Your paid plan is active until ${fmt(ac.exp)}.`);
+    if (ac.paid) return say(`Your paid plan is active until ${fmtT(ac.exp)}.`);
     if (!cfg.free) return say("You do not have a paid plan. This content is for paid users only.", ownerBtn);
     return say(`Free plan: ${ac.used}/${cfg.freelimit} links used today. See /plans for a paid plan.`, ownerBtn);
   }
@@ -203,6 +260,7 @@ async function handle(env, msg) {
       helpRow("/plans", "paid plans and prices"),
       helpRow("/preview", "see a free sample"),
       helpRow("/myplan", "see your plan"),
+      helpRow("/redeem CODE", "use a discount coupon"),
       helpRow("/id", "your telegram id"),
     ].join("\n").trim(), ownerBtn);
   }
@@ -232,12 +290,20 @@ async function handle(env, msg) {
       helpRow("/set_free_limit 3", "free links per day"),
       helpRow("/set_pay details", "payment details under plans"),
       helpRow("/set_plans_photo", "photo for /plans (reply to a photo)"),
-      helpRow("/addpaid ID 30", "give a paid plan"),
+      helpRow("/addpaid ID 12 hours", "give a paid plan (seconds, minutes, hours, days)"),
       helpRow("/removepaid ID", "remove a paid plan"),
       helpRow("/listpaid", "list paid users"),
       helpRow("/payments", "payment records"),
       helpRow("/add_preview", "add a free sample (reply)"),
       helpRow("/clear_preview", "remove all samples"),
+      helpRow("/coupon NAME 20", "create a discount coupon"),
+      helpRow("/coupon_del NAME", "remove a coupon"),
+      helpRow("/coupon_list", "list coupons"),
+      helpRow("/protect on|off", "block forward and save"),
+      helpRow("/set_welcome text", "change the welcome message"),
+      helpRow("/broadcast_expired", "message expired users (reply)"),
+      helpRow("/clicks link", "how many times a link opened"),
+      helpRow("/top_links", "most opened links"),
       helpHead("sudo (owner only)"),
       helpRow("/give_sudo ID", "give sudo access"),
       helpRow("/remove_sudo ID", "remove sudo access"),
@@ -313,6 +379,72 @@ async function handle(env, msg) {
   }
 
   // ---- Paid plan ----
+  if (cmd === "/protect") {
+    const cfg = await getCfg(env);
+    if (a !== "on" && a !== "off") return say(`Protect content is ${cfg.protect ? "on" : "off"}.\nUse /protect on or /protect off`);
+    cfg.protect = a === "on"; await putCfg(env, cfg);
+    return say(cfg.protect ? "Protect content is on. Users cannot forward or save files." : "Protect content is off.");
+  }
+  if (cmd === "/set_welcome") {
+    const info = text.replace(/^\S+\s*/, "").trim();
+    if (!info) return say("Usage: /set_welcome <message>\nTo reset: /set_welcome off");
+    const cfg = await getCfg(env);
+    cfg.welcome = info.toLowerCase() === "off" ? "" : info;
+    await putCfg(env, cfg);
+    return say(cfg.welcome ? "Welcome message saved." : "Welcome message reset.");
+  }
+  if (cmd === "/coupon") {
+    const name = (a || "").toUpperCase();
+    const pct = Number(b);
+    const uses = Number(text.split(/\s+/)[3]) || null;
+    if (!/^[A-Z0-9]{2,20}$/.test(name) || !(pct >= 1 && pct <= 90)) return say("Usage: /coupon NAME PERCENT [uses]\nExample: /coupon DIWALI 20 50");
+    await env.DB.put(`cpn:${name}`, JSON.stringify({ pct, left: uses }));
+    return say(`Coupon ${name} saved: ${pct}% off, ${uses ? uses + " uses" : "unlimited uses"}.\nUsers apply it with /redeem ${name}`);
+  }
+  if (cmd === "/coupon_del" && a) { await env.DB.delete(`cpn:${a.toUpperCase()}`); return say("Coupon removed."); }
+  if (cmd === "/coupon_list") {
+    const names = (await listKeys(env, "cpn:")).slice(0, 30);
+    const rows = [];
+    for (const n of names) {
+      const c = JSON.parse((await env.DB.get(`cpn:${n}`)) || "{}");
+      rows.push(`${n} - ${c.pct}% off - ${c.left === null ? "unlimited" : c.left + " left"}`);
+    }
+    return say(rows.length ? rows.join("\n") : "No coupons.");
+  }
+  if (cmd === "/broadcast_expired") {
+    if (!msg.reply_to_message) return say("Reply to the message you want to send, then send /broadcast_expired.");
+    const page = await env.DB.list({ prefix: "p:", limit: 20, cursor: a });
+    let found = 0, sent = 0;
+    for (const k of page.keys) {
+      const exp = Number((await env.DB.get(k.name)) || 0);
+      if (!exp || exp > Date.now()) continue;
+      found++;
+      const r = await tg(env, "copyMessage", { chat_id: k.name.slice(2), from_chat_id: id, message_id: msg.reply_to_message.message_id });
+      if (r.ok) sent++;
+    }
+    return say(page.list_complete ? `Expired users found: ${found}, sent: ${sent}. Done.`
+      : `Expired users found: ${found}, sent: ${sent}. To continue, reply to the same message with:\n/broadcast_expired ${page.cursor}`);
+  }
+  if (cmd === "/clicks") {
+    const m = (a || "").match(/start=(\d+)-(\d+)-/);
+    if (!m) return say("Usage: /clicks <file link>");
+    const n = Number((await env.DB.get(`lc:${m[1]}-${m[2]}`)) || 0);
+    return say(`This link was opened ${n} time(s).`);
+  }
+  if (cmd === "/top_links") {
+    const keys = (await listKeys(env, "lc:")).slice(0, 30);
+    const rows = [];
+    for (const k of keys) rows.push([k, Number((await env.DB.get(`lc:${k}`)) || 0)]);
+    rows.sort((x, y) => y[1] - x[1]);
+    const top = rows.slice(0, 8);
+    if (!top.length) return say("No link opens yet.");
+    const out = [];
+    for (const [k, n] of top) {
+      const [f, l] = k.split("-");
+      out.push(`${n} opens - ${await makeLink(env, f, l)}`);
+    }
+    return say(out.join("\n"));
+  }
   if (cmd === "/set_pay") {
     const info = text.replace(/^\S+\s*/, "").trim();
     const cfg = await getCfg(env);
@@ -359,13 +491,17 @@ async function handle(env, msg) {
     return say(`Free limit is now ${cfg.freelimit} links per day.`);
   }
   if (cmd === "/addpaid" && a) {
-    const days = Math.max(1, Math.min(3650, Number(b) || 30));
+    const d = parseDuration(text.split(/\s+/).slice(2)) || (b === undefined ? { ms: 30 * DAY, label: "30 days" } : null);
+    if (!d) return say("Usage: /addpaid ID <time>\nExamples:\n/addpaid 123 30 days\n/addpaid 123 12 hours\n/addpaid 123 90 minutes\n/addpaid 123 45 seconds\n(no unit = days)");
     const old = Number((await env.DB.get(`p:${a}`)) || 0);
-    const exp = Math.max(old, Date.now()) + days * DAY;
+    const exp = Math.max(old, Date.now()) + d.ms;
     await env.DB.put(`p:${a}`, String(exp));
-    await env.DB.put(`pay:${String(Date.now()).padStart(14, "0")}:${a}`, JSON.stringify({ days, exp, by: id }));
-    await tg(env, "sendMessage", { chat_id: a, text: `Your paid plan is now active until ${fmt(exp)}.` });
-    return say(`User ${a} now has a ${days}-day paid plan (until ${fmt(exp)}).`);
+    await env.DB.put(`pd:${a}`, String(d.ms));
+    await env.DB.put(`pay:${String(Date.now()).padStart(14, "0")}:${a}`, JSON.stringify({ label: d.label, exp, by: id }));
+    await tg(env, "sendMessage", { chat_id: a, text: `Your paid plan is now active until ${fmtT(exp)}.` });
+    const cp = JSON.parse((await env.DB.get(`cp:${a}`)) || "null");
+    if (cp) await env.DB.delete(`cp:${a}`);
+    return say(`User ${a} now has a paid plan for ${d.label} (until ${fmtT(exp)}).` + (cp ? `\nThey had used coupon ${cp.name} (${cp.pct}% off).` : ""));
   }
   if (cmd === "/removepaid" && a) {
     await env.DB.delete(`p:${a}`);
@@ -376,7 +512,7 @@ async function handle(env, msg) {
     const rows = [];
     for (const u of ids) {
       const exp = Number((await env.DB.get(`p:${u}`)) || 0);
-      if (exp > Date.now()) rows.push(`${u} - until ${fmt(exp)}`);
+      if (exp > Date.now()) rows.push(`${u} - until ${fmtT(exp)}`);
     }
     return say(rows.length ? rows.join("\n") : "No paid users right now.");
   }
@@ -387,7 +523,7 @@ async function handle(env, msg) {
     for (const k of keys) {
       const [ts, uid] = k.split(":");
       const v = JSON.parse((await env.DB.get(`pay:${k}`)) || "{}");
-      rows.push(`${fmt(Number(ts))} | ${uid} | ${v.days} days`);
+      rows.push(`${fmt(Number(ts))} | ${uid} | ${v.label || v.days + " days"}`);
     }
     return say(rows.join("\n"));
   }
@@ -431,6 +567,7 @@ export default {
         { command: "plans", description: smallcaps("Paid plans and prices") },
         { command: "preview", description: smallcaps("See a free sample") },
         { command: "myplan", description: smallcaps("See your plan") },
+        { command: "redeem", description: smallcaps("Use a discount coupon") },
         { command: "help", description: smallcaps("Help and contact owner") },
         { command: "id", description: smallcaps("Your Telegram ID") },
       ] });
@@ -454,6 +591,14 @@ export default {
           { command: "set_plans_photo", description: smallcaps("Photo for the plans message") },
           { command: "add_preview", description: smallcaps("Add a free sample") },
           { command: "clear_preview", description: smallcaps("Remove all samples") },
+          { command: "coupon", description: smallcaps("Create a discount coupon") },
+          { command: "coupon_del", description: smallcaps("Remove a coupon") },
+          { command: "coupon_list", description: smallcaps("List coupons") },
+          { command: "protect", description: smallcaps("Block forward and save") },
+          { command: "set_welcome", description: smallcaps("Change the welcome message") },
+          { command: "broadcast_expired", description: smallcaps("Message expired users") },
+          { command: "clicks", description: smallcaps("Opens of one link") },
+          { command: "top_links", description: smallcaps("Most opened links") },
           { command: "free", description: smallcaps("Free users on or off") },
           { command: "set_free_limit", description: smallcaps("Free links per day") },
           { command: "forcesub", description: smallcaps("Force subscribe on or off") },
@@ -477,6 +622,7 @@ export default {
       const update = await request.json();
       try {
         if (update.message) await handle(env, update.message);
+        if (update.callback_query) await handleCb(env, update.callback_query);
       } catch (e) {
         console.log(e.message);
       }
@@ -506,8 +652,10 @@ export default {
       checked++;
       const exp = Number((await env.DB.get(`p:${u}`)) || 0);
       if (exp <= Date.now() || exp - Date.now() > 2 * DAY) continue;
+      const pd = Number((await env.DB.get(`pd:${u}`)) || 0);
+      if (pd && pd < 3 * DAY) continue;
       if ((await env.DB.get(`rm:${u}`)) === String(exp)) continue;
-      await tg(env, "sendMessage", { chat_id: u, text: `Reminder: your paid plan ends on ${fmt(exp)}. See /plans and contact the owner to renew.` });
+      await tg(env, "sendMessage", { chat_id: u, text: `Reminder: your paid plan ends on ${fmtT(exp)}. See /plans and contact the owner to renew.` });
       await env.DB.put(`rm:${u}`, String(exp), { expirationTtl: 864000 });
     }
     if (finished) await env.DB.put("rem:last", day);
