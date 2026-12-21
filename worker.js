@@ -19,6 +19,15 @@ const tg = async (env, method, body) => {
   return r.json();
 };
 
+const tgDoc = async (env, chatId, filename, content, caption) => {
+  const fd = new FormData();
+  fd.append("chat_id", String(chatId));
+  if (caption) fd.append("caption", caption);
+  fd.append("document", new Blob([content], { type: "application/json" }), filename);
+  const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendDocument`, { method: "POST", body: fd });
+  return r.json();
+};
+
 const sign = async (env, text) => {
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey("raw", enc.encode(env.SECRET),
@@ -66,6 +75,45 @@ async function notJoined(env, cfg, uid) {
     if (!m.ok || ["left", "kicked"].includes(m.result.status)) out.push(ch);
   }
   return out;
+}
+
+async function listPaid(env) {
+  const out = [];
+  let cursor, gets = 0;
+  do {
+    const page = await env.DB.list({ prefix: "p:", cursor });
+    for (const k of page.keys) {
+      let exp = k.metadata && k.metadata.exp;
+      if (!exp && gets < 25) { gets++; exp = Number((await env.DB.get(k.name)) || 0); }
+      out.push({ id: k.name.slice(2), exp: Number(exp) || 0 });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return out;
+}
+
+async function statsText(env) {
+  const now = Date.now();
+  const users = await listKeys(env, "u:");
+  const paid = await listPaid(env);
+  const active = paid.filter((x) => x.exp > now);
+  const soon = active.filter((x) => x.exp - now <= 3 * DAY);
+  const banned = (await listKeys(env, "ban:")).length;
+  const sudo = (await listKeys(env, "a:")).length;
+  const alerts = (await listKeys(env, "nf:")).length;
+  const coupons = (await listKeys(env, "cpn:")).length;
+  const fresh = Number((await env.DB.get(`ns:${today()}`)) || 0);
+  return [
+    smallcaps("◈ bot stats"),
+    `Total users: ${users.length}`,
+    `New users today: ${fresh}`,
+    `Paid users (active): ${active.length}`,
+    `Plans ending within 3 days: ${soon.length}`,
+    `Alert subscribers: ${alerts}`,
+    `Banned users: ${banned}`,
+    `Sudo users: ${sudo}`,
+    `Coupons: ${coupons}`,
+  ].join("\n");
 }
 
 async function sendPreview(env, chatId, cfg) {
@@ -176,10 +224,110 @@ async function sendWelcome(env, id, name, cfg, isAdmin) {
   return tg(env, "sendMessage", { chat_id: id, text, ...extra });
 }
 
+async function panelView(env, page) {
+  const cfg = await getCfg(env);
+  const b = (t, d) => ({ text: smallcaps(t), callback_data: d });
+  const back = [b("Back", "pn:main")];
+  const onoff = (v) => (v ? "ON" : "OFF");
+  if (page === "users") return { text: await statsText(env), kb: [[b("Refresh", "pn:users")], back] };
+  if (page === "paid") {
+    const paid = (await listPaid(env)).filter((x) => x.exp > Date.now());
+    return {
+      text: `${smallcaps("◈ paid plans")}\nActive paid users: ${paid.length}\n\nGive a plan: /addpaid ID 12 hours\nRemove a plan: /removepaid ID`,
+      kb: [[b("List paid users", "pa:listpaid")], back],
+    };
+  }
+  if (page === "fsub") {
+    return {
+      text: `${smallcaps("◈ force subscribe")}\nStatus: ${onoff(cfg.forcesub)}\nChannels: ${cfg.fsub.length ? cfg.fsub.join(", ") : "none"}\n\nAdd: /add_fsub @channel\nRemove: /del_fsub @channel`,
+      kb: [[b("Turn on", "pa:fsub_on"), b("Turn off", "pa:fsub_off")], back],
+    };
+  }
+  if (page === "samples") {
+    return {
+      text: `${smallcaps("◈ free samples")}\nSamples saved: ${cfg.previews.length}/5\n\nAdd: reply to a file with /add_preview`,
+      kb: [[b("Show samples", "pa:show_prev"), b("Clear samples", "pa:clear_prev")], back],
+    };
+  }
+  if (page === "coupons") {
+    const names = (await listKeys(env, "cpn:")).slice(0, 15);
+    const rows = [];
+    for (const n of names) {
+      const c = JSON.parse((await env.DB.get(`cpn:${n}`)) || "{}");
+      rows.push(`${n} - ${c.pct}% off - ${c.left === null ? "unlimited" : c.left + " left"}`);
+    }
+    return {
+      text: `${smallcaps("◈ coupons")}\n${rows.length ? rows.join("\n") : "No coupons yet."}\n\nCreate: /coupon NAME 20 50\nRemove: /coupon_del NAME`,
+      kb: [back],
+    };
+  }
+  if (page === "auto") {
+    return {
+      text: `${smallcaps("◈ auto-delete & protect")}\nAuto-delete: ${cfg.autodel ? cfg.autodel + " min" : "OFF"}\nProtect content: ${onoff(cfg.protect)}`,
+      kb: [
+        [b("Delete: off", "pa:ad_0"), b("10 min", "pa:ad_10"), b("30 min", "pa:ad_30"), b("60 min", "pa:ad_60")],
+        [b("Protect on", "pa:prot_on"), b("Protect off", "pa:prot_off")],
+        back,
+      ],
+    };
+  }
+  if (page === "broadcast") {
+    return {
+      text: `${smallcaps("◈ broadcast")}\nWrite your message, then reply to it with one of these:\n\n/broadcast - all users\n/broadcast_expired - expired paid users\n/notify_send - users who turned alerts on`,
+      kb: [back],
+    };
+  }
+  if (page === "settings") {
+    return {
+      text: `${smallcaps("◈ settings")}\nFree users: ${onoff(cfg.free)}\nFree links per day: ${cfg.freelimit}\nWelcome text: ${cfg.welcome ? "custom" : "default"}\nWelcome photo: ${cfg.startphoto ? "set" : "not set"}\nPlans photo: ${cfg.plansphoto ? "set" : "not set"}\nPayment details: ${cfg.payinfo ? "set" : "not set"}\n\nChange: /set_welcome, /set_start_photo, /set_plans_photo, /set_pay`,
+      kb: [[b("Free on", "pa:free_on"), b("Free off", "pa:free_off")], [b("Limit -1", "pa:lim_down"), b("Limit +1", "pa:lim_up")], back],
+    };
+  }
+  return {
+    text: `${smallcaps("◈ admin panel")}\nChoose a section.`,
+    kb: [
+      [b("Users & stats", "pn:users"), b("Paid plans", "pn:paid")],
+      [b("Force subscribe", "pn:fsub"), b("Samples", "pn:samples")],
+      [b("Coupons", "pn:coupons"), b("Auto-delete & protect", "pn:auto")],
+      [b("Broadcast", "pn:broadcast"), b("Settings", "pn:settings")],
+    ],
+  };
+}
+
+async function handlePanel(env, cq) {
+  const id = cq.from.id;
+  const isAdm = String(id) === String(env.OWNER_ID) || !!(await env.DB.get(`a:${id}`));
+  if (!isAdm || !cq.message) return;
+  const chat = cq.message.chat.id, mid = cq.message.message_id;
+  let page = "main";
+  if (cq.data.startsWith("pn:")) page = cq.data.slice(3);
+  else {
+    const act = cq.data.slice(3);
+    const cfg = await getCfg(env);
+    if (act === "fsub_on" || act === "fsub_off") { cfg.forcesub = act === "fsub_on"; await putCfg(env, cfg); page = "fsub"; }
+    else if (act.startsWith("ad_")) { cfg.autodel = Number(act.slice(3)) || 0; await putCfg(env, cfg); page = "auto"; }
+    else if (act === "prot_on" || act === "prot_off") { cfg.protect = act === "prot_on"; await putCfg(env, cfg); page = "auto"; }
+    else if (act === "free_on" || act === "free_off") { cfg.free = act === "free_on"; await putCfg(env, cfg); page = "settings"; }
+    else if (act === "lim_up" || act === "lim_down") { cfg.freelimit = Math.max(0, Math.min(100, cfg.freelimit + (act === "lim_up" ? 1 : -1))); await putCfg(env, cfg); page = "settings"; }
+    else if (act === "clear_prev") { cfg.previews = []; await putCfg(env, cfg); page = "samples"; }
+    else if (act === "show_prev") {
+      if (!cfg.previews.length) return tg(env, "sendMessage", { chat_id: chat, text: "No samples saved." });
+      return sendPreview(env, chat, cfg);
+    }
+    else if (act === "listpaid") {
+      const rows = (await listPaid(env)).filter((x) => x.exp > Date.now()).slice(0, 50).map((x) => `${x.id} - until ${fmtT(x.exp)}`);
+      return tg(env, "sendMessage", { chat_id: chat, text: rows.length ? rows.join("\n") : "No paid users right now." });
+    }
+  }
+  const v = await panelView(env, page);
+  await tg(env, "editMessageText", { chat_id: chat, message_id: mid, text: v.text, reply_markup: { inline_keyboard: v.kb } });
+}
+
 async function handleCb(env, cq) {
   const id = cq.from.id;
   await tg(env, "answerCallbackQuery", { callback_query_id: cq.id });
   if (await env.DB.get(`ban:${id}`)) return;
+  if (cq.data && (cq.data.startsWith("pn:") || cq.data.startsWith("pa:"))) return handlePanel(env, cq);
   const cfg = await getCfg(env);
   if (cq.data === "preview") {
     if (!cfg.previews.length) return tg(env, "sendMessage", { chat_id: id, text: "No sample is available right now." });
@@ -231,7 +379,11 @@ async function handle(env, msg) {
 
   if (cmd === "/id") return say(`Your ID: ${id}`);
   if (await env.DB.get(`ban:${id}`)) return;
-  if (!(await env.DB.get(`u:${id}`))) await env.DB.put(`u:${id}`, "1");
+  if (!(await env.DB.get(`u:${id}`))) {
+    await env.DB.put(`u:${id}`, String(Date.now()));
+    const nk = `ns:${today()}`;
+    await env.DB.put(nk, String(Number((await env.DB.get(nk)) || 0) + 1), { expirationTtl: 172800 });
+  }
 
   if (cmd === "/start") {
     if (!a) return sendWelcome(env, id, msg.from.first_name || "there", await getCfg(env), isAdmin);
@@ -309,6 +461,24 @@ async function handle(env, msg) {
     return say(`Free plan: ${ac.used}/${cfg.freelimit} links used today. See /plans for a paid plan.`, ownerBtn);
   }
 
+  if (cmd === "/support") {
+    const body = text.replace(/^\S+\s*/, "").trim();
+    if (!body) return say("Usage: /support <your message>\nExample: /support I paid but my plan is not active");
+    if (await env.DB.get(`sp:${id}`)) return say("Please wait a minute before sending another message.");
+    await env.DB.put(`sp:${id}`, "1", { expirationTtl: 60 });
+    await tg(env, "sendMessage", { chat_id: env.OWNER_ID, text: `Support from ${msg.from.first_name || "User"} (ID ${id}):\n\n${body}\n\nReply to this message to answer.` });
+    return say("Your message was sent to the owner. You will get the reply here.");
+  }
+
+  if (cmd === "/notify") {
+    if (a !== "on" && a !== "off") {
+      const on = await env.DB.get(`nf:${id}`);
+      return say(`New upload alerts are ${on ? "on" : "off"}.\nUse /notify on or /notify off`);
+    }
+    if (a === "on") await env.DB.put(`nf:${id}`, "1"); else await env.DB.delete(`nf:${id}`);
+    return say(a === "on" ? "You will get a message when new files are added." : "New upload alerts are off.");
+  }
+
   if (cmd === "/help" && !isAdmin) {
     return say([
       helpHead("commands"),
@@ -317,11 +487,73 @@ async function handle(env, msg) {
       helpRow("/preview", "see a free sample"),
       helpRow("/myplan", "see your plan"),
       helpRow("/redeem CODE", "use a discount coupon"),
+      helpRow("/support message", "send a message to the owner"),
+      helpRow("/notify on|off", "alerts for new uploads"),
       helpRow("/id", "your telegram id"),
     ].join("\n").trim(), ownerBtn);
   }
 
   if (!isAdmin) return;
+
+  const supp = msg.reply_to_message && /^Support from .* \(ID (\d+)\):/.exec(msg.reply_to_message.text || "");
+  if (supp && !text.startsWith("/")) {
+    if (text) await tg(env, "sendMessage", { chat_id: supp[1], text: `Reply from support:\n\n${text}` });
+    else await tg(env, "copyMessage", { chat_id: supp[1], from_chat_id: id, message_id: msg.message_id });
+    return say(`Reply sent to ${supp[1]}.`);
+  }
+
+  if (cmd === "/panel") {
+    const v = await panelView(env, "main");
+    return say(v.text, { reply_markup: { inline_keyboard: v.kb } });
+  }
+  if (cmd === "/stats") return say(await statsText(env));
+  if (cmd === "/info") {
+    if (!a) return say("Usage: /info USER_ID");
+    const cfg = await getCfg(env);
+    const joined = await env.DB.get(`u:${a}`);
+    const ac = await getAccess(env, a);
+    const oldExp = Number((await env.DB.get(`p:${a}`)) || 0);
+    const cp = JSON.parse((await env.DB.get(`cp:${a}`)) || "null");
+    const lines = [
+      smallcaps("◈ user info"),
+      `ID: ${a}`,
+      `Known to bot: ${joined ? "yes" : "no"}${Number(joined) > 1e12 ? " (joined " + fmtT(Number(joined)) + ")" : ""}`,
+      `Plan: ${ac.paid ? "Paid until " + fmtT(ac.exp) : oldExp ? "Expired on " + fmtT(oldExp) : "Free (" + ac.used + "/" + cfg.freelimit + " links used today)"}`,
+      `Coupon waiting: ${cp ? cp.name + " (" + cp.pct + "% off)" : "none"}`,
+      `Banned: ${(await env.DB.get(`ban:${a}`)) ? "yes" : "no"}`,
+      `Sudo: ${(await env.DB.get(`a:${a}`)) ? "yes" : "no"}`,
+      `Upload alerts: ${(await env.DB.get(`nf:${a}`)) ? "on" : "off"}`,
+    ];
+    return say(lines.join("\n"));
+  }
+  if (cmd === "/backup") {
+    if (!isOwner) return say("Only the owner can do this.");
+    const coupons = [];
+    for (const n of (await listKeys(env, "cpn:")).slice(0, 20)) coupons.push({ name: n, ...JSON.parse((await env.DB.get(`cpn:${n}`)) || "{}") });
+    const data = {
+      created: new Date().toISOString(),
+      settings: await getCfg(env),
+      users: await listKeys(env, "u:"),
+      paid: await listPaid(env),
+      banned: await listKeys(env, "ban:"),
+      sudo: await listKeys(env, "a:"),
+      alert_subscribers: await listKeys(env, "nf:"),
+      coupons,
+    };
+    const r = await tgDoc(env, id, `backup-${today()}.json`, JSON.stringify(data, null, 2), "Backup of users, plans and settings.");
+    return r.ok ? undefined : say(`Backup failed: ${r.description}`);
+  }
+  if (cmd === "/notify_send") {
+    if (!msg.reply_to_message) return say("Reply to the message you want to send, then send /notify_send.");
+    const page = await env.DB.list({ prefix: "nf:", limit: 40, cursor: a });
+    let sent = 0;
+    for (const k of page.keys) {
+      const r = await tg(env, "copyMessage", { chat_id: k.name.slice(3), from_chat_id: id, message_id: msg.reply_to_message.message_id });
+      if (r.ok) sent++;
+    }
+    return say(page.list_complete ? `Sent to ${sent} subscribers. Done.`
+      : `Sent to ${sent} subscribers. To continue, reply to the same message with:\n/notify_send ${page.cursor}`);
+  }
 
   if (cmd === "/help") {
     return say([
@@ -361,6 +593,12 @@ async function handle(env, msg) {
       helpRow("/broadcast_expired", "message expired users (reply)"),
       helpRow("/clicks link", "how many times a link opened"),
       helpRow("/top_links", "most opened links"),
+      helpHead("tools"),
+      helpRow("/panel", "buttons menu for everything"),
+      helpRow("/stats", "users, paid users, plans ending soon"),
+      helpRow("/info ID", "details of one user"),
+      helpRow("/backup", "download users and plans (owner)"),
+      helpRow("/notify_send", "message alert subscribers (reply)"),
       helpHead("sudo (owner only)"),
       helpRow("/give_sudo ID", "give sudo access"),
       helpRow("/remove_sudo ID", "remove sudo access"),
@@ -561,7 +799,7 @@ async function handle(env, msg) {
     if (!d) return say("Usage: /addpaid ID <time>\nExamples:\n/addpaid 123 30 days\n/addpaid 123 12 hours\n/addpaid 123 90 minutes\n/addpaid 123 45 seconds\n(no unit = days)");
     const old = Number((await env.DB.get(`p:${a}`)) || 0);
     const exp = Math.max(old, Date.now()) + d.ms;
-    await env.DB.put(`p:${a}`, String(exp));
+    await env.DB.put(`p:${a}`, String(exp), { metadata: { exp } });
     await env.DB.put(`pd:${a}`, String(d.ms));
     await env.DB.put(`pay:${String(Date.now()).padStart(14, "0")}:${a}`, JSON.stringify({ label: d.label, exp, by: id }));
     await tg(env, "sendMessage", { chat_id: a, text: `Your paid plan is now active until ${fmtT(exp)}.` });
@@ -634,6 +872,8 @@ export default {
         { command: "preview", description: smallcaps("See a free sample") },
         { command: "myplan", description: smallcaps("See your plan") },
         { command: "redeem", description: smallcaps("Use a discount coupon") },
+        { command: "support", description: smallcaps("Message the owner") },
+        { command: "notify", description: smallcaps("Alerts for new uploads") },
         { command: "help", description: smallcaps("Help and contact owner") },
         { command: "id", description: smallcaps("Your Telegram ID") },
       ] });
@@ -644,6 +884,13 @@ export default {
           { command: "plans", description: smallcaps("Paid plans and prices") },
           { command: "preview", description: smallcaps("See a free sample") },
           { command: "myplan", description: smallcaps("See your plan") },
+          { command: "panel", description: smallcaps("Admin buttons menu") },
+          { command: "stats", description: smallcaps("Users and plan stats") },
+          { command: "info", description: smallcaps("Details of one user") },
+          { command: "backup", description: smallcaps("Download a backup") },
+          { command: "notify_send", description: smallcaps("Message alert subscribers") },
+          { command: "support", description: smallcaps("Message the owner") },
+          { command: "notify", description: smallcaps("Alerts for new uploads") },
           { command: "help", description: smallcaps("All admin commands") },
           { command: "genlink", description: smallcaps("Link for a replied message") },
           { command: "batch", description: smallcaps("Link for many files") },
