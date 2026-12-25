@@ -43,8 +43,24 @@ const makeLink = async (env, first, last) => {
   return `https://t.me/${me.result.username}?start=${data}-${await sign(env, data)}`;
 };
 
-const DEFAULT_CFG = { forcesub: false, fsub: [], autodel: 0, free: true, freelimit: 3, prices: {}, previews: [], payinfo: "", plansphoto: "", protect: false, welcome: "", startphoto: "" };
-const getCfg = async (env) => ({ ...DEFAULT_CFG, ...JSON.parse((await env.DB.get("cfg")) || "{}") });
+const DEFAULT_PLANS = [
+  { id: "p1", label: "1 week", inr: 80, usd: "1" },
+  { id: "p2", label: "1 month", inr: 150, usd: "1.80" },
+  { id: "p3", label: "3 months (best deal!)", inr: 250, usd: "3" },
+  { id: "p4", label: "6 months", inr: 450, usd: "5.50" },
+  { id: "p5", label: "12 months (maximum savings!)", inr: 800, usd: "10" },
+  { id: "p6", label: "9 months", inr: 510, usd: "6.8", featured: true },
+];
+const DEFAULT_PERKS = [
+  "Exclusive discounts – best value for money",
+  "Flexible payment options – UPI & USDT (TRC20) accepted",
+  "Full access – unlock all premium files in the bot",
+  "No more annoying links – direct access via our bot",
+];
+const DEFAULT_FOOTER = "Unlock premium access today and enjoy unlimited access!";
+
+const DEFAULT_CFG = { forcesub: false, fsub: [], autodel: 0, free: true, freelimit: 3, prices: {}, previews: [], payinfo: "", plansphoto: "", protect: false, welcome: "", startphoto: "", plans: DEFAULT_PLANS, perks: DEFAULT_PERKS, footer: DEFAULT_FOOTER, nextpid: 7, sale: null };
+const getCfg = async (env) => ({ ...structuredClone(DEFAULT_CFG), ...JSON.parse((await env.DB.get("cfg")) || "{}") });
 const putCfg = (env, c) => env.DB.put("cfg", JSON.stringify(c));
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -74,6 +90,81 @@ async function notJoined(env, cfg, uid) {
     const m = await tg(env, "getChatMember", { chat_id: ch, user_id: uid });
     if (!m.ok || ["left", "kicked"].includes(m.result.status)) out.push(ch);
   }
+  return out;
+}
+
+const RIGHTS = [
+  ["upload", "Upload files"], ["broadcast", "Broadcast"], ["ban", "Ban & unban"], ["paid", "Paid plans"],
+  ["stats", "Stats & user info"], ["coupons", "Coupons"], ["fsub", "Force subscribe"], ["samples", "Samples"], ["settings", "Settings"],
+];
+const ALL_RIGHTS = RIGHTS.map((r) => r[0]);
+
+const NEEDS = {
+  "/genlink": "upload", "/batch": "upload",
+  "/broadcast": "broadcast", "/broadcast_expired": "broadcast", "/notify_send": "broadcast",
+  "/add_banuser": "ban", "/del_banuser": "ban", "/banuser_list": "ban",
+  "/addpaid": "paid", "/removepaid": "paid", "/listpaid": "paid", "/payments": "paid",
+  "/users": "stats", "/stats": "stats", "/info": "stats", "/top_links": "stats", "/clicks": "stats",
+  "/coupon": "coupons", "/coupon_del": "coupons", "/coupon_list": "coupons",
+  "/forcesub": "fsub", "/add_fsub": "fsub", "/del_fsub": "fsub", "/fsub_chnl": "fsub",
+  "/add_preview": "samples", "/clear_preview": "samples",
+  "/free": "settings", "/set_free_limit": "settings", "/auto_del": "settings", "/protect": "settings",
+  "/set_welcome": "settings", "/set_start_photo": "settings", "/set_plans_photo": "settings", "/set_pay": "settings",
+  "/sale": "owner", "/backup": "owner", "/add_admins": "owner", "/del_admins": "owner", "/admin_list": "owner", "/payments_clear": "owner",
+};
+
+async function getSudo(env, id) {
+  const v = await env.DB.get(`a:${id}`);
+  if (!v) return null;
+  if (v === "1") return { name: "", username: "", rights: [...ALL_RIGHTS] };
+  try {
+    const r = JSON.parse(v);
+    return { name: r.name || "", username: r.username || "", rights: (r.rights || []).filter((x) => ALL_RIGHTS.includes(x)) };
+  } catch (e) { return null; }
+}
+const putSudo = (env, uid, rec) => env.DB.put(`a:${uid}`, JSON.stringify(rec), { metadata: { name: rec.name, username: rec.username, n: rec.rights.length } });
+const sudoLabel = (x) => (x.name ? x.name + (x.username ? ` (@${x.username})` : "") : x.username ? `@${x.username}` : `ID ${x.id}`);
+
+async function whoIs(env, uid) {
+  const r = await tg(env, "getChat", { chat_id: uid });
+  if (r.ok && r.result) {
+    return { name: [r.result.first_name, r.result.last_name].filter(Boolean).join(" ") || r.result.title || "", username: r.result.username || "" };
+  }
+  return { name: "", username: "" };
+}
+
+async function addSudo(env, uid, info) {
+  const old = await getSudo(env, uid);
+  if (old) return { rec: old, existed: true };
+  const who = info && (info.name || info.username) ? info : await whoIs(env, uid);
+  const rec = { name: who.name, username: who.username, rights: ["upload"] };
+  await putSudo(env, uid, rec);
+  return { rec, existed: false };
+}
+
+async function listSudo(env) {
+  const out = [];
+  let cursor, gets = 0;
+  do {
+    const page = await env.DB.list({ prefix: "a:", cursor });
+    for (const k of page.keys) {
+      const uid = k.name.slice(2);
+      let m = k.metadata;
+      if (!m && gets < 10) {
+        gets++;
+        const sd = await getSudo(env, uid);
+        if (sd) {
+          let who = { name: sd.name, username: sd.username };
+          if (!who.name && !who.username) who = await whoIs(env, uid);
+          sd.name = who.name; sd.username = who.username;
+          await putSudo(env, uid, sd);
+          m = { name: sd.name, username: sd.username, n: sd.rights.length };
+        }
+      }
+      out.push({ id: uid, name: (m && m.name) || "", username: (m && m.username) || "", n: m && m.n !== undefined ? m.n : ALL_RIGHTS.length });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
   return out;
 }
 
@@ -122,13 +213,15 @@ async function sendPreview(env, chatId, cfg) {
   await tg(env, "copyMessages", { chat_id: chatId, from_chat_id: env.CHANNEL_ID, message_ids: cfg.previews });
 }
 
-const PLAN_ROWS = [
-  ["➥", 80, "1", "1 Wᴇᴇᴋ", ""],
-  ["➤", 150, "1.80", "1 Mᴏɴᴛʜ", ""],
-  ["➥", 250, "3", "3 Mᴏɴᴛʜꜱ", " (Bᴇꜱᴛ Dᴇᴀʟ!)"],
-  ["➤", 450, "5.50", "6 Mᴏɴᴛʜꜱ", ""],
-  ["➥", 800, "10", "12 Mᴏɴᴛʜꜱ", " (Mᴀxɪᴍᴜᴍ Sᴀᴠɪɴɢꜱ!)"],
-];
+const fancy = (t) => String(t).split(" ").map((w) => {
+  if (!/[a-z]/i.test(w)) return w;
+  if (/[0-9]/.test(w) || /^[^a-z]*[A-Z]{2,}/.test(w)) return w;
+  const k = w.search(/[a-z]/i);
+  return w.slice(0, k) + w[k].toUpperCase() + smallcaps(w.slice(k + 1));
+}).join(" ");
+
+const activeSale = (cfg) => (cfg.sale && cfg.sale.until > Date.now() ? cfg.sale : null);
+
 const money = (inr, usd, pct) => {
   if (!pct) return `₹${inr} / $${usd}`;
   const i2 = Math.round((inr * (100 - pct)) / 100);
@@ -136,25 +229,21 @@ const money = (inr, usd, pct) => {
   const u2s = Number.isInteger(u2) ? String(u2) : u2.toFixed(2);
   return `₹${inr} → ₹${i2} / $${usd} → $${u2s}`;
 };
-const plansText = (pct, name) => [
-  "Pʀᴇᴍɪᴜᴍ Pʟᴀɴꜱ:",
-  ...(pct ? ["", `🎟 Cᴏᴜᴘᴏɴ ${name}: ${pct}% Oꜰꜰ`] : []),
-  "",
-  ...PLAN_ROWS.map(([ic, inr, usd, label, note]) => `${ic} ${money(inr, usd, pct)} – ${label}${note}`),
-  "",
-  "›› Wʜʏ Gᴏ Pʀᴇᴍɪᴜᴍ?",
-  "›› Exᴄʟᴜꜱɪᴠᴇ Dɪꜱᴄᴏᴜɴᴛꜱ – Bᴇꜱᴛ Vᴀʟᴜᴇ Fᴏʀ Mᴏɴᴇʏ",
-  "›› Fʟᴇxɪʙʟᴇ Pᴀʏᴍᴇɴᴛ Oᴘᴛɪᴏɴꜱ – UPI & USDT (TRC20) Aᴄᴄᴇᴘᴛᴇᴅ",
-  "›› Fᴜʟʟ Aᴄᴄᴇꜱꜱ – Uɴʟᴏᴄᴋ Aʟʟ Pʀᴇᴍɪᴜᴍ Fɪʟᴇꜱ Iɴ Tʜᴇ Bᴏᴛ",
-  "›› Nᴏ Mᴏʀᴇ Aɴɴᴏʏɪɴɢ Lɪɴᴋꜱ – Dɪʀᴇᴄᴛ Aᴄᴄᴇꜱꜱ Vɪᴀ Oᴜʀ Bᴏᴛ",
-  "─────────────────────",
-  "Bᴇꜱᴛ Pʀᴇᴍɪᴜᴍ Pᴀᴄᴋᴀɢᴇ ~",
-  "─────────────────────",
-  `• Pʀɪᴄᴇ: ${money(510, "6.8", pct)}`,
-  "• Dᴜʀᴀᴛɪᴏɴ: 9 Mᴏɴᴛʜꜱ",
-  "─────────────────────",
-  "💳 Uɴʟᴏᴄᴋ Pʀᴇᴍɪᴜᴍ Aᴄᴄᴇꜱꜱ Tᴏᴅᴀʏ Aɴᴅ Eɴᴊᴏʏ Uɴʟɪᴍɪᴛᴇᴅ Aᴄᴄᴇꜱꜱ!",
-].join("\n");
+
+const plansText = (cfg, pct, banner) => {
+  const reg = cfg.plans.filter((p) => !p.featured);
+  const feat = cfg.plans.find((p) => p.featured);
+  const out = ["Pʀᴇᴍɪᴜᴍ Pʟᴀɴꜱ:"];
+  if (banner) out.push("", banner);
+  out.push("", ...reg.map((p, n) => `${n % 2 ? "➤" : "➥"} ${money(p.inr, p.usd, pct)} – ${fancy(p.label)}`));
+  if (cfg.perks.length) out.push("", "›› Wʜʏ Gᴏ Pʀᴇᴍɪᴜᴍ?", ...cfg.perks.map((l) => `›› ${fancy(l)}`));
+  if (feat) {
+    out.push("─────────────────────", "Bᴇꜱᴛ Pʀᴇᴍɪᴜᴍ Pᴀᴄᴋᴀɢᴇ ~", "─────────────────────",
+      `• Pʀɪᴄᴇ: ${money(feat.inr, feat.usd, pct)}`, `• Dᴜʀᴀᴛɪᴏɴ: ${fancy(feat.label)}`);
+  }
+  out.push("─────────────────────", `💳 ${fancy(cfg.footer)}`);
+  return out.join("\n");
+};
 
 const plansKb = (env) => ({
   reply_markup: { inline_keyboard: [[
@@ -165,7 +254,16 @@ const plansKb = (env) => ({
 
 async function sendPlans(env, id, cfg, extra) {
   const cp = JSON.parse((await env.DB.get(`cp:${id}`)) || "null");
-  const base = plansText(cp ? cp.pct : 0, cp ? cp.name : "");
+  const sale = activeSale(cfg);
+  let pct = 0, banner = "";
+  if (sale && (!cp || sale.pct >= cp.pct)) {
+    pct = sale.pct;
+    banner = `🔥 Sᴀʟᴇ: ${pct}% Oꜰꜰ – Eɴᴅꜱ ${fmtT(sale.until)}`;
+  } else if (cp) {
+    pct = cp.pct;
+    banner = `🎟 Cᴏᴜᴘᴏɴ ${cp.name}: ${pct}% Oꜰꜰ`;
+  }
+  const base = plansText(cfg, pct, banner);
   const text = cfg.payinfo ? `${base}\n\n${cfg.payinfo}` : base;
   if (cfg.plansphoto) {
     if (text.length <= 1000) {
@@ -206,11 +304,15 @@ async function sendWelcome(env, id, name, cfg, isAdmin) {
     const ac = await getAccess(env, id);
     const plan = isAdmin ? "Oᴡɴᴇʀ / Sᴜᴅᴏ" : ac.paid ? `Pʀᴇᴍɪᴜᴍ (ᴜɴᴛɪʟ ${fmtT(ac.exp)})` : "Fʀᴇᴇ";
     const links = isAdmin || ac.paid ? "Uɴʟɪᴍɪᴛᴇᴅ" : cfg.free ? `${ac.used}/${cfg.freelimit}` : "Pᴀɪᴅ ᴏɴʟʏ";
+    const sale0 = activeSale(cfg);
+    const minp = cfg.plans.reduce((m, p) => (m === null || p.inr < m.inr ? p : m), null);
+    const cheap = minp ? (sale0 ? `₹${minp.inr} → ₹${Math.round((minp.inr * (100 - sale0.pct)) / 100)}` : `₹${minp.inr}`) : "";
     const owner = await ownerName(env);
     text = [
       "<blockquote>➲ <b>Fɪʟᴇ Vᴀᴜʟᴛ Pʀᴇᴍɪᴜᴍ</b></blockquote>",
       "<blockquote>◉ Fᴀꜱᴛ ꜰɪʟᴇ ꜱʜᴀʀɪɴɢ ʙᴏᴛ ᴡɪᴛʜ ꜱᴀᴍᴘʟᴇꜱ, ᴘʀᴇᴍɪᴜᴍ ᴘʟᴀɴꜱ ᴀɴᴅ ɪɴꜱᴛᴀɴᴛ ᴅᴇʟɪᴠᴇʀʏ.</blockquote>",
-      "<blockquote>➲ <b>Kᴇʏ ꜰᴇᴀᴛᴜʀᴇꜱ:</b>\n◉ Oᴘᴇɴ ᴀɴʏ ʟɪɴᴋ, ɢᴇᴛ ꜰɪʟᴇꜱ ɪɴꜱᴛᴀɴᴛʟʏ\n◉ Fʀᴇᴇ ꜱᴀᴍᴘʟᴇ ʙᴇꜰᴏʀᴇ ʏᴏᴜ ʙᴜʏ\n◉ Pʀᴇᴍɪᴜᴍ ᴘʟᴀɴꜱ ꜰʀᴏᴍ 1 ᴡᴇᴇᴋ\n◉ Pʀᴏᴛᴇᴄᴛᴇᴅ ꜰɪʟᴇꜱ ᴀɴᴅ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ</blockquote>",
+      "<blockquote>➲ <b>Kᴇʏ ꜰᴇᴀᴛᴜʀᴇꜱ:</b>\n◉ Oᴘᴇɴ ᴀɴʏ ʟɪɴᴋ, ɢᴇᴛ ꜰɪʟᴇꜱ ɪɴꜱᴛᴀɴᴛʟʏ\n◉ Fʀᴇᴇ ꜱᴀᴍᴘʟᴇ ʙᴇꜰᴏʀᴇ ʏᴏᴜ ʙᴜʏ\n◉ Pʀᴇᴍɪᴜᴍ ᴘʟᴀɴꜱ ꜱᴛᴀʀᴛ ꜰʀᴏᴍ " + cheap + "\n◉ Pʀᴏᴛᴇᴄᴛᴇᴅ ꜰɪʟᴇꜱ ᴀɴᴅ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ</blockquote>",
+      ...(sale0 ? [`<blockquote>🔥 Sᴀʟᴇ ʟɪᴠᴇ: ${sale0.pct}% ᴏꜰꜰ ᴛɪʟʟ ${fmtT(sale0.until)}</blockquote>`] : []),
       `<blockquote>➲ <b>Uꜱᴇʀ ɪɴꜰᴏ:</b>\n◉ Uꜱᴇʀ: ${esc(name)}\n◉ ID: <code>${id}</code>\n◉ Pʟᴀɴ: ${plan}\n◉ Lɪɴᴋꜱ ᴜꜱᴇᴅ ᴛᴏᴅᴀʏ: ${links}</blockquote>`,
       "<blockquote>≡ Nᴇᴡ ʜᴇʀᴇ? Uꜱᴇ /redeem WELCOME20 ꜰᴏʀ 20% ᴏꜰꜰ ʏᴏᴜʀ ꜰɪʀꜱᴛ ᴘʟᴀɴ.</blockquote>",
       `<blockquote>≡ Mᴀɪɴᴛᴀɪɴᴇᴅ ʙʏ: <a href="tg://user?id=${env.OWNER_ID}">${esc(owner)}</a></blockquote>`,
@@ -229,7 +331,54 @@ async function panelView(env, page) {
   const b = (t, d) => ({ text: smallcaps(t), callback_data: d });
   const back = [b("Back", "pn:main")];
   const onoff = (v) => (v ? "ON" : "OFF");
+  const bn = (t, d) => ({ text: t, callback_data: d });
+  if (page === "sudo") {
+    const list = await listSudo(env);
+    const kb = list.map((x) => [bn(`${sudoLabel(x)} • ${x.n}/${ALL_RIGHTS.length}`, `pn:sudou:${x.id}`)]);
+    kb.push([b("Add sudo", "pa:sudoadd"), ...back]);
+    return { text: `${smallcaps("◈ sudo users")} (${list.length})\nTap a person to see or change their rights.${list.length ? "" : "\n\nNo sudo users yet."}`, kb };
+  }
+  if (page.startsWith("sudou:")) {
+    const uid = page.slice(6);
+    const sd = await getSudo(env, uid);
+    if (!sd) return { text: "This sudo user was not found.", kb: [[b("Back", "pn:sudo")]] };
+    if (!sd.name && !sd.username) {
+      const w = await whoIs(env, uid);
+      if (w.name || w.username) { sd.name = w.name; sd.username = w.username; await putSudo(env, uid, sd); }
+    }
+    const kb = RIGHTS.map(([key, label]) => {
+      const on = sd.rights.includes(key);
+      return [bn(`${on ? "✅ " : ""}${label}: Yes`, `pa:sr:${uid}:${key}:1`), bn(`${on ? "" : "❌ "}No`, `pa:sr:${uid}:${key}:0`)];
+    });
+    kb.push([b("All yes", `pa:sra:${uid}:1`), b("All no", `pa:sra:${uid}:0`)], [b("Remove sudo", `pa:srm:${uid}`), b("Back", "pn:sudo")]);
+    return { text: `${smallcaps("◈ rights")}: ${sudoLabel({ ...sd, id: uid })}\nID: ${uid}\nRights on: ${sd.rights.length} of ${ALL_RIGHTS.length}`, kb };
+  }
   if (page === "users") return { text: await statsText(env), kb: [[b("Refresh", "pn:users")], back] };
+  if (page === "plans") {
+    const lines = cfg.plans.map((p, n) => `${n + 1}. ${p.label} – ₹${p.inr} / $${p.usd}${p.featured ? " ★" : ""}`);
+    const kb = cfg.plans.map((p, n) => [b(`Edit ${n + 1}`, `pa:pe:${p.id}`), b(`Delete ${n + 1}`, `pn:confdel:${p.id}`), b(`Best ${n + 1}`, `pa:pb:${p.id}`)]);
+    kb.push([b("Add plan", "pa:padd"), b("Edit perks", "pa:perks")], [b("Edit footer", "pa:footer")], back);
+    return { text: `${smallcaps("◈ plans")}\n${lines.join("\n") || "No plans yet."}\n\n★ = shown as the Best Premium Package\nPerks lines: ${cfg.perks.length}`, kb };
+  }
+  if (page.startsWith("confdel:")) {
+    const pl = cfg.plans.find((x) => x.id === page.slice(8));
+    return {
+      text: pl ? `Delete this plan?\n\n${pl.label} – ₹${pl.inr} / $${pl.usd}` : "Plan not found.",
+      kb: pl ? [[b("Yes, delete", `pa:pdy:${pl.id}`), b("Cancel", "pn:plans")]] : [[b("Back", "pn:plans")]],
+    };
+  }
+  if (page === "sale") {
+    const sl = activeSale(cfg);
+    return {
+      text: `${smallcaps("◈ sale")}\n${sl ? `Running: ${sl.pct}% off until ${fmtT(sl.until)}` : "No sale is running."}\n\nThe sale lowers all plan prices for everyone. If a user has a bigger coupon, the bigger discount is used.`,
+      kb: [
+        [b("20% • 24h", "pa:sale_20_24h"), b("30% • 24h", "pa:sale_30_24h")],
+        [b("20% • 3 days", "pa:sale_20_3d"), b("50% • 24h", "pa:sale_50_24h")],
+        [b("Custom", "pa:sale_custom"), b("Stop sale", "pa:sale_off")],
+        back,
+      ],
+    };
+  }
   if (page === "paid") {
     const paid = (await listPaid(env)).filter((x) => x.exp > Date.now());
     return {
@@ -286,25 +435,94 @@ async function panelView(env, page) {
   return {
     text: `${smallcaps("◈ admin panel")}\nChoose a section.`,
     kb: [
-      [b("Users & stats", "pn:users"), b("Paid plans", "pn:paid")],
-      [b("Force subscribe", "pn:fsub"), b("Samples", "pn:samples")],
-      [b("Coupons", "pn:coupons"), b("Auto-delete & protect", "pn:auto")],
-      [b("Broadcast", "pn:broadcast"), b("Settings", "pn:settings")],
+      [b("Plans", "pn:plans"), b("Sale", "pn:sale")],
+      [b("Sudo users", "pn:sudo"), b("Users & stats", "pn:users")],
+      [b("Paid plans", "pn:paid"), b("Force subscribe", "pn:fsub")],
+      [b("Samples", "pn:samples"), b("Coupons", "pn:coupons")],
+      [b("Auto-delete & protect", "pn:auto"), b("Broadcast", "pn:broadcast")],
+      [b("Settings", "pn:settings")],
     ],
   };
 }
 
+function panelRight(data) {
+  if (data.startsWith("pn:")) {
+    const pg = data.slice(3);
+    if (/^(plans|sale|confdel:|sudo)/.test(pg)) return "owner";
+    return ({ users: "stats", paid: "paid", fsub: "fsub", samples: "samples", coupons: "coupons", auto: "settings", broadcast: "broadcast", settings: "settings" })[pg] || null;
+  }
+  const act = data.slice(3);
+  if (/^(pe:|pdy:|pb:|padd|perks|footer|sale_|sudo|sr:|sra:|srm:)/.test(act)) return "owner";
+  if (act.startsWith("fsub_")) return "fsub";
+  if (/^(ad_|prot_|free_|lim_)/.test(act)) return "settings";
+  if (act === "clear_prev" || act === "show_prev") return "samples";
+  if (act === "listpaid") return "paid";
+  return null;
+}
+
 async function handlePanel(env, cq) {
   const id = cq.from.id;
-  const isAdm = String(id) === String(env.OWNER_ID) || !!(await env.DB.get(`a:${id}`));
-  if (!isAdm || !cq.message) return;
+  const isOwn = String(id) === String(env.OWNER_ID);
+  const sudoRec = isOwn ? null : await getSudo(env, id);
+  if ((!isOwn && !sudoRec) || !cq.message) return;
   const chat = cq.message.chat.id, mid = cq.message.message_id;
   let page = "main";
+  const need = panelRight(cq.data);
+  if (need === "owner" && !isOwn) return tg(env, "sendMessage", { chat_id: chat, text: "Only the owner can do this." });
+  if (need && need !== "owner" && !isOwn && !sudoRec.rights.includes(need)) return tg(env, "sendMessage", { chat_id: chat, text: "You do not have this right. Ask the owner." });
+  const ask = async (pend, prompt) => {
+    await env.DB.put(`pend:${id}`, JSON.stringify(pend), { expirationTtl: 300 });
+    return tg(env, "sendMessage", { chat_id: chat, text: prompt });
+  };
   if (cq.data.startsWith("pn:")) page = cq.data.slice(3);
   else {
     const act = cq.data.slice(3);
     const cfg = await getCfg(env);
-    if (act === "fsub_on" || act === "fsub_off") { cfg.forcesub = act === "fsub_on"; await putCfg(env, cfg); page = "fsub"; }
+    if (act.startsWith("pe:")) {
+      const pl = cfg.plans.find((x) => x.id === act.slice(3));
+      if (!pl) return tg(env, "sendMessage", { chat_id: chat, text: "Plan not found." });
+      return ask({ act: "edit", pid: pl.id }, `Send the new price for: ${pl.label}\n\nExample: 250 3\n(₹250 and $3)\n\nTo rename it too: 250 3 | 3 months (best deal!)\n\nSend cancel to stop. This waits 5 minutes.`);
+    }
+    else if (act === "padd") return ask({ act: "add" }, "Send the new plan like this:\nname | rupees | dollars\n\nExample: 2 weeks | 120 | 1.50\n\nSend cancel to stop. This waits 5 minutes.");
+    else if (act === "perks") return ask({ act: "perks" }, `Send the new "Why go premium" lines, one per line (max 6).\n\nNow:\n${cfg.perks.join("\n") || "(none)"}\n\nSend cancel to stop. This waits 5 minutes.`);
+    else if (act === "footer") return ask({ act: "footer" }, `Send the new last line of the plans message.\n\nNow: ${cfg.footer}\n\nSend cancel to stop. This waits 5 minutes.`);
+    else if (act === "sale_custom") return ask({ act: "sale" }, "Send the sale like this:\ndiscount time\n\nExamples: 20 24h, 30 3 days, 15 90 minutes\n\nSend cancel to stop. This waits 5 minutes.");
+    else if (act === "sale_off") { cfg.sale = null; await putCfg(env, cfg); page = "sale"; }
+    else if (act.startsWith("sale_")) {
+      const parts = act.split("_");
+      const d = parseDuration([parts[2] || ""]);
+      const pct = Number(parts[1]);
+      if (d && pct >= 1 && pct <= 90) { cfg.sale = { pct, until: Date.now() + d.ms }; await putCfg(env, cfg); }
+      page = "sale";
+    }
+    else if (act.startsWith("pdy:")) { cfg.plans = cfg.plans.filter((x) => x.id !== act.slice(4)); await putCfg(env, cfg); page = "plans"; }
+    else if (act.startsWith("pb:")) {
+      const pid = act.slice(3);
+      const was = cfg.plans.find((x) => x.id === pid);
+      const wasOn = !!(was && was.featured);
+      cfg.plans.forEach((x) => { x.featured = false; });
+      if (was && !wasOn) was.featured = true;
+      await putCfg(env, cfg); page = "plans";
+    }
+    else if (act === "sudoadd") return ask({ act: "sudoadd" }, "Send the person's Telegram ID (numbers), or forward any message from that person to me.\n\nSend cancel to stop. This waits 5 minutes.");
+    else if (act.startsWith("sr:")) {
+      const [, uid, right, val] = act.split(":");
+      const sd = await getSudo(env, uid);
+      if (sd && ALL_RIGHTS.includes(right)) {
+        sd.rights = sd.rights.filter((x) => x !== right);
+        if (val === "1") sd.rights.push(right);
+        await putSudo(env, uid, sd);
+      }
+      page = `sudou:${uid}`;
+    }
+    else if (act.startsWith("sra:")) {
+      const [, uid, val] = act.split(":");
+      const sd = await getSudo(env, uid);
+      if (sd) { sd.rights = val === "1" ? [...ALL_RIGHTS] : []; await putSudo(env, uid, sd); }
+      page = `sudou:${uid}`;
+    }
+    else if (act.startsWith("srm:")) { await env.DB.delete(`a:${act.slice(4)}`); page = "sudo"; }
+    else if (act === "fsub_on" || act === "fsub_off") { cfg.forcesub = act === "fsub_on"; await putCfg(env, cfg); page = "fsub"; }
     else if (act.startsWith("ad_")) { cfg.autodel = Number(act.slice(3)) || 0; await putCfg(env, cfg); page = "auto"; }
     else if (act === "prot_on" || act === "prot_off") { cfg.protect = act === "prot_on"; await putCfg(env, cfg); page = "auto"; }
     else if (act === "free_on" || act === "free_off") { cfg.free = act === "free_on"; await putCfg(env, cfg); page = "settings"; }
@@ -364,11 +582,77 @@ async function saveMsg(env, id, m, say) {
   return say(await makeLink(env, r.result.message_id, r.result.message_id));
 }
 
+async function handlePending(env, id, pend, text, say, fwd, hiddenFwd) {
+  const retry = async (m) => {
+    await env.DB.put(`pend:${id}`, JSON.stringify(pend), { expirationTtl: 300 });
+    return say(m);
+  };
+  if (text.trim().toLowerCase() === "cancel") return say("Cancelled.");
+  const cfg = await getCfg(env);
+  const done = async (note) => {
+    await putCfg(env, cfg);
+    const v = await panelView(env, pend.act === "sale" ? "sale" : "plans");
+    return say(`${note}\n\n${v.text}`, { reply_markup: { inline_keyboard: v.kb } });
+  };
+  const money1 = (x) => Math.round(Number(String(x).replace(/[₹,\s]/g, "")));
+  const usd1 = (x) => String(x || "").replace(/[$,\s]/g, "");
+  if (pend.act === "edit") {
+    const pl = cfg.plans.find((x) => x.id === pend.pid);
+    if (!pl) return say("Plan not found.");
+    const [pricePart, ...rest] = text.split("|");
+    const t = pricePart.trim().split(/\s+/);
+    const inr = money1(t[0]);
+    const usd = usd1(t[1]);
+    if (!(inr > 0) || !(Number(usd) > 0)) return retry("I could not read that. Send two numbers, like: 250 3");
+    pl.inr = inr; pl.usd = usd;
+    const lab = rest.join("|").trim();
+    if (lab) pl.label = lab.slice(0, 40);
+    return done(`Saved: ${pl.label} – ₹${pl.inr} / $${pl.usd}`);
+  }
+  if (pend.act === "add") {
+    const parts = text.split("|").map((x) => x.trim());
+    const inr = money1(parts[1]);
+    const usd = usd1(parts[2]);
+    if (!parts[0] || !(inr > 0) || !(Number(usd) > 0)) return retry("Send it like this: name | rupees | dollars\nExample: 2 weeks | 120 | 1.50");
+    if (cfg.plans.length >= 8) return say("Maximum 8 plans. Delete one first.");
+    cfg.plans.push({ id: `p${cfg.nextpid++}`, label: parts[0].slice(0, 40), inr, usd });
+    return done(`Added: ${parts[0]} – ₹${inr} / $${usd}`);
+  }
+  if (pend.act === "perks") {
+    cfg.perks = text.trim() === "-" ? [] : text.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 6).map((x) => x.slice(0, 90));
+    return done(`Saved ${cfg.perks.length} perk line(s).`);
+  }
+  if (pend.act === "footer") {
+    cfg.footer = text.trim().slice(0, 120);
+    return done("Footer saved.");
+  }
+  if (pend.act === "sale") {
+    const parts = text.trim().split(/\s+/);
+    const pct = Number(String(parts[0]).replace("%", ""));
+    const d = parseDuration(parts.slice(1));
+    if (!(pct >= 1 && pct <= 90) || !d) return retry("Send it like: 20 24h\n(discount, then time: minutes, hours or days)");
+    cfg.sale = { pct, until: Date.now() + d.ms };
+    return done(`Sale started: ${pct}% off until ${fmtT(cfg.sale.until)}.`);
+  }
+  if (pend.act === "sudoadd") {
+    const uid = fwd ? String(fwd.id) : /^\d{5,15}$/.test((text || "").trim()) ? text.trim() : "";
+    if (!uid) return retry(hiddenFwd ? "That person hides their profile, so I cannot read the ID. Please type the ID (numbers)." : "Send the ID as numbers only, or forward a message from that person.");
+    if (uid === String(env.OWNER_ID)) return say("That is you, the owner. You already have every right.");
+    const info = fwd ? { name: [fwd.first_name, fwd.last_name].filter(Boolean).join(" "), username: fwd.username || "" } : null;
+    const { existed } = await addSudo(env, uid, info);
+    const v = await panelView(env, `sudou:${uid}`);
+    return say(`${existed ? "Already a sudo user." : "Sudo user added with only Upload files = Yes."}\n\n${v.text}`, { reply_markup: { inline_keyboard: v.kb } });
+  }
+  return say("Nothing to do.");
+}
+
 async function handle(env, msg) {
   if (msg.chat.type !== "private") return;
   const id = msg.from.id;
   const isOwner = String(id) === String(env.OWNER_ID);
-  const isAdmin = isOwner || !!(await env.DB.get(`a:${id}`));
+  const sudo = isOwner ? null : await getSudo(env, id);
+  const isAdmin = isOwner || !!sudo;
+  const can = (r) => (r === "owner" ? isOwner : isOwner || (!!sudo && sudo.rights.includes(r)));
   const text = msg.text || "";
   const [cmdRaw, a, b] = text.split(/\s+/);
   const ALIAS = { "/give_sudo": "/add_admins", "/remove_sudo": "/del_admins", "/sudolist": "/admin_list" };
@@ -495,11 +779,39 @@ async function handle(env, msg) {
 
   if (!isAdmin) return;
 
+  const needRight = NEEDS[cmd];
+  if (needRight && !can(needRight)) return say(needRight === "owner" ? "Only the owner can do this." : "You do not have the right for this. Ask the owner.");
+
   const supp = msg.reply_to_message && /^Support from .* \(ID (\d+)\):/.exec(msg.reply_to_message.text || "");
   if (supp && !text.startsWith("/")) {
     if (text) await tg(env, "sendMessage", { chat_id: supp[1], text: `Reply from support:\n\n${text}` });
     else await tg(env, "copyMessage", { chat_id: supp[1], from_chat_id: id, message_id: msg.message_id });
     return say(`Reply sent to ${supp[1]}.`);
+  }
+
+  const fwd = msg.forward_origin && msg.forward_origin.type === "user" ? msg.forward_origin.sender_user : msg.forward_from;
+  const hiddenFwd = !!(msg.forward_origin && msg.forward_origin.type !== "user");
+  if ((text && !text.startsWith("/")) || fwd || hiddenFwd) {
+    const pend = JSON.parse((await env.DB.get(`pend:${id}`)) || "null");
+    if (pend && (pend.act === "sudoadd" || (text && !text.startsWith("/")))) {
+      await env.DB.delete(`pend:${id}`);
+      return handlePending(env, id, pend, text, say, fwd, hiddenFwd);
+    }
+  }
+
+  if (cmd === "/sale") {
+    if (!isOwner) return say("Only the owner can do this.");
+    const cfg = await getCfg(env);
+    if (a === "off") { cfg.sale = null; await putCfg(env, cfg); return say("Sale stopped. Normal prices are back."); }
+    const pct = Number(String(a || "").replace("%", ""));
+    const d = parseDuration(text.split(/\s+/).slice(2));
+    if (!(pct >= 1 && pct <= 90) || !d) {
+      const sl = activeSale(cfg);
+      return say(`${sl ? `Sale running: ${sl.pct}% off until ${fmtT(sl.until)}` : "No sale running."}\n\nStart: /sale 20 24h\nStop: /sale off`);
+    }
+    cfg.sale = { pct, until: Date.now() + d.ms };
+    await putCfg(env, cfg);
+    return say(`Sale started: ${pct}% off until ${fmtT(cfg.sale.until)}.`);
   }
 
   if (cmd === "/panel") {
@@ -556,55 +868,24 @@ async function handle(env, msg) {
   }
 
   if (cmd === "/help") {
-    return say([
-      helpHead("files"),
-      helpRow("send any file", "get a link for it"),
-      helpRow("/genlink", "link for a replied message"),
-      helpRow("/batch first last", "link for many files"),
-      helpRow("/auto_del 30", "auto delete timer (0 = off)"),
-      helpHead("users"),
-      helpRow("/users", "total users"),
-      helpRow("/broadcast", "send to all (reply to a message)"),
-      helpRow("/add_banuser ID", "ban a user"),
-      helpRow("/del_banuser ID", "unban a user"),
-      helpRow("/banuser_list", "list banned users"),
-      helpHead("force subscribe"),
-      helpRow("/forcesub on|off", "turn on or off"),
-      helpRow("/add_fsub @channel", "add a channel"),
-      helpRow("/del_fsub @channel", "remove a channel"),
-      helpRow("/fsub_chnl", "list channels"),
-      helpHead("paid plans"),
-      helpRow("/free on|off", "free users on or off"),
-      helpRow("/set_free_limit 3", "free links per day"),
-      helpRow("/set_pay details", "payment details under plans"),
-      helpRow("/set_plans_photo", "photo for /plans (reply to a photo)"),
-      helpRow("/addpaid ID 12 hours", "give a paid plan (seconds, minutes, hours, days)"),
-      helpRow("/removepaid ID", "remove a paid plan"),
-      helpRow("/listpaid", "list paid users"),
-      helpRow("/payments", "payment records"),
-      helpRow("/add_preview", "add a free sample (reply)"),
-      helpRow("/clear_preview", "remove all samples"),
-      helpRow("/coupon NAME 20", "create a discount coupon"),
-      helpRow("/coupon_del NAME", "remove a coupon"),
-      helpRow("/coupon_list", "list coupons"),
-      helpRow("/protect on|off", "block forward and save"),
-      helpRow("/set_welcome text", "change the welcome text ({name} = user name)"),
-      helpRow("/set_start_photo", "photo for /start (reply to a photo)"),
-      helpRow("/broadcast_expired", "message expired users (reply)"),
-      helpRow("/clicks link", "how many times a link opened"),
-      helpRow("/top_links", "most opened links"),
-      helpHead("tools"),
-      helpRow("/panel", "buttons menu for everything"),
-      helpRow("/stats", "users, paid users, plans ending soon"),
-      helpRow("/info ID", "details of one user"),
-      helpRow("/backup", "download users and plans (owner)"),
-      helpRow("/notify_send", "message alert subscribers (reply)"),
-      helpHead("sudo (owner only)"),
-      helpRow("/give_sudo ID", "give sudo access"),
-      helpRow("/remove_sudo ID", "remove sudo access"),
-      helpRow("/sudolist", "list sudo users"),
-      helpRow("/payments_clear", "clear payment records"),
-    ].join("\n").trim());
+    const S = [
+      ["upload", "files", [["send any file", "get a link for it"], ["/genlink", "link for a replied message"], ["/batch first last", "link for many files"]]],
+      ["broadcast", "broadcast", [["/broadcast", "send to all (reply to a message)"], ["/broadcast_expired", "message expired users (reply)"], ["/notify_send", "message alert subscribers (reply)"]]],
+      ["ban", "ban", [["/add_banuser ID", "ban a user"], ["/del_banuser ID", "unban a user"], ["/banuser_list", "list banned users"]]],
+      ["paid", "paid plans", [["/addpaid ID 12 hours", "give a paid plan (seconds, minutes, hours, days)"], ["/removepaid ID", "remove a paid plan"], ["/listpaid", "list paid users"], ["/payments", "payment records"]]],
+      ["stats", "stats", [["/users", "total users"], ["/stats", "users, paid users, plans ending soon"], ["/info ID", "details of one user"], ["/clicks link", "how many times a link opened"], ["/top_links", "most opened links"]]],
+      ["coupons", "coupons", [["/coupon NAME 20", "create a discount coupon"], ["/coupon_del NAME", "remove a coupon"], ["/coupon_list", "list coupons"]]],
+      ["fsub", "force subscribe", [["/forcesub on|off", "turn on or off"], ["/add_fsub @channel", "add a channel"], ["/del_fsub @channel", "remove a channel"], ["/fsub_chnl", "list channels"]]],
+      ["samples", "samples", [["/add_preview", "add a free sample (reply)"], ["/clear_preview", "remove all samples"]]],
+      ["settings", "settings", [["/free on|off", "free users on or off"], ["/set_free_limit 3", "free links per day"], ["/auto_del 30", "auto delete timer (0 = off)"], ["/protect on|off", "block forward and save"], ["/set_welcome text", "change the welcome text ({name} = user name)"], ["/set_start_photo", "photo for /start (reply to a photo)"], ["/set_plans_photo", "photo for /plans (reply to a photo)"], ["/set_pay details", "payment details under plans"]]],
+      ["owner", "owner only", [["/sale 20 24h", "start a sale (/sale off to stop)"], ["/backup", "download users and plans"], ["/give_sudo ID", "make someone a sudo user"], ["/remove_sudo ID", "remove a sudo user"], ["/sudolist", "list sudo users with names"], ["/payments_clear", "clear payment records"]]],
+    ];
+    const lines = [helpHead("panel"), helpRow("/panel", "buttons menu")];
+    for (const [right, head, rows] of S) {
+      if (!can(right)) continue;
+      lines.push(helpHead(head), ...rows.map(([c, d]) => helpRow(c, d)));
+    }
+    return say(lines.join("\n").trim());
   }
 
   if (cmd === "/genlink") {
@@ -631,16 +912,23 @@ async function handle(env, msg) {
   }
 
   if (cmd === "/admin_list") {
-    const l = await listKeys(env, "a:");
-    return say(`Owner: ${env.OWNER_ID}\nSudo users (${l.length}):\n` + (l.length ? l.join("\n") : "None yet."));
+    const list = await listSudo(env);
+    return say([
+      `${smallcaps("◈ sudo users")} (${list.length})`,
+      ...list.map((x, n) => `${n + 1}. ${sudoLabel(x)} – ${x.id} – ${x.n}/${ALL_RIGHTS.length}`),
+      ...(list.length ? [] : ["None yet."]),
+      "",
+      "Change rights: /panel → Sudo users",
+    ].join("\n"));
   }
   if (cmd === "/add_admins" && a) {
-    if (!isOwner) return say("Only the owner can do this.");
-    await env.DB.put(`a:${a}`, "1"); return say(`User ${a} is now a sudo user and can upload files.`);
+    if (!/^\d{5,15}$/.test(a)) return say("Usage: /give_sudo USER_ID");
+    const { existed } = await addSudo(env, a, null);
+    return say(existed ? `User ${a} is already a sudo user.` : `User ${a} is now a sudo user with only "Upload files". Change rights in /panel → Sudo users.`);
   }
   if (cmd === "/del_admins" && a) {
-    if (!isOwner) return say("Only the owner can do this.");
-    await env.DB.delete(`a:${a}`); return say(`User ${a} removed from the sudo list.`);
+    await env.DB.delete(`a:${a}`);
+    return say(`User ${a} removed from the sudo list.`);
   }
 
   if (cmd === "/forcesub") {
@@ -854,6 +1142,7 @@ async function handle(env, msg) {
 
   if (cmd && cmd.startsWith("/")) return say("Unknown command. Send /help to see the commands.");
 
+  if (!can("upload")) return say("You do not have the right to upload files. Ask the owner.");
   return saveMsg(env, id, msg, say);
 }
 
@@ -885,6 +1174,7 @@ export default {
           { command: "preview", description: smallcaps("See a free sample") },
           { command: "myplan", description: smallcaps("See your plan") },
           { command: "panel", description: smallcaps("Admin buttons menu") },
+          { command: "sale", description: smallcaps("Start or stop a sale") },
           { command: "stats", description: smallcaps("Users and plan stats") },
           { command: "info", description: smallcaps("Details of one user") },
           { command: "backup", description: smallcaps("Download a backup") },
