@@ -19,11 +19,11 @@ const tg = async (env, method, body) => {
   return r.json();
 };
 
-const tgDoc = async (env, chatId, filename, content, caption) => {
+const tgDoc = async (env, chatId, filename, content, caption, mime = "application/json") => {
   const fd = new FormData();
   fd.append("chat_id", String(chatId));
   if (caption) fd.append("caption", caption);
-  fd.append("document", new Blob([content], { type: "application/json" }), filename);
+  fd.append("document", new Blob([content], { type: mime }), filename);
   const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendDocument`, { method: "POST", body: fd });
   return r.json();
 };
@@ -59,7 +59,7 @@ const DEFAULT_PERKS = [
 ];
 const DEFAULT_FOOTER = "Unlock premium access today and enjoy unlimited access!";
 
-const DEFAULT_CFG = { forcesub: false, fsub: [], autodel: 0, free: true, freelimit: 3, prices: {}, previews: [], payinfo: "", plansphoto: "", protect: false, welcome: "", startphoto: "", plans: DEFAULT_PLANS, perks: DEFAULT_PERKS, footer: DEFAULT_FOOTER, nextpid: 7, sale: null };
+const DEFAULT_CFG = { forcesub: false, fsub: [], autodel: 0, free: true, freelimit: 3, prices: {}, previews: [], payinfo: "", plansphoto: "", protect: false, welcome: "", startphoto: "", plans: DEFAULT_PLANS, perks: DEFAULT_PERKS, footer: DEFAULT_FOOTER, nextpid: 7, sale: null, trial: { on: true, ms: 3600000 } };
 const getCfg = async (env) => ({ ...structuredClone(DEFAULT_CFG), ...JSON.parse((await env.DB.get("cfg")) || "{}") });
 const putCfg = (env, c) => env.DB.put("cfg", JSON.stringify(c));
 
@@ -110,6 +110,8 @@ const NEEDS = {
   "/add_preview": "samples", "/clear_preview": "samples",
   "/free": "settings", "/set_free_limit": "settings", "/auto_del": "settings", "/protect": "settings",
   "/set_welcome": "settings", "/set_start_photo": "settings", "/set_plans_photo": "settings", "/set_pay": "settings",
+  "/expiring": "paid", "/gift": "paid", "/schedule": "broadcast", "/find": "stats", "/set_trial": "settings",
+  "/export": "owner", "/maintenance": "owner",
   "/sale": "owner", "/backup": "owner", "/add_admins": "owner", "/del_admins": "owner", "/admin_list": "owner", "/payments_clear": "owner",
 };
 
@@ -199,6 +201,7 @@ const GUIDE = [
     "• /help lists every command you are allowed to use.",
     "• /guide opens this how-to menu.",
     "• Every user can send /id to the bot to see their own ID number. You need that number for commands like /addpaid.",
+    "• Users can send: /trial, /plans, /preview, /myplan, /redeem CODE, /support message, /feedback 5 Great bot!, /notify on",
     "• Started something by mistake (like Edit)? Send: cancel",
     "• The Back button goes one step back.",
   ]],
@@ -285,6 +288,51 @@ const GUIDE = [
     "/set_plans_photo - reply to a photo",
     "/set_pay UPI: name@bank - shown under /plans",
   ]],
+  ["trial", "settings", "Free trial", [
+    "Lets a person try paid access once, for free.",
+    "User sends: /trial (or taps Free trial under /plans)",
+    "Each person can use it one time only.",
+    "",
+    "Change the time: /set_trial 2 hours",
+    "Turn off: /set_trial off    Turn on: /set_trial on",
+    "Panel: Settings > Trial on / Trial off",
+    "Check one person: /info 5551234567 shows 'Free trial used'.",
+  ]],
+  ["expiring", "paid", "Expiring plans", [
+    "/expiring - who is ending in the next 3 days",
+    "/expiring 7 days    /expiring 12 hours",
+    "/expiring remind - send them a reminder now",
+    "(12 people at a time - send it again for the rest)",
+    "",
+    "The bot also reminds by itself 2 days before a plan ends (for plans of 3 days or more).",
+    "Panel: Paid plans > Expiring soon / Remind them",
+  ]],
+  ["gift", "paid", "Gifts", [
+    "Give a plan without payment:",
+    "/gift 5551234567 1 day",
+    "/gift 5551234567 3 hours",
+    "The user gets a gift message. It shows as (gift) in /payments and in the activity log.",
+  ]],
+  ["find", "stats", "Find a user", [
+    "/find 5551234567 - by ID",
+    "/find @rahul_x - by username",
+    "Shows plan, trial, ban, sudo and alerts.",
+    "Username search works for people who opened the bot with /start (the bot learns the name then).",
+    "Panel: Users & stats > Find user",
+  ]],
+  ["schedule", "broadcast", "Schedule a message", [
+    "1. Write the message to the bot.",
+    "2. Reply to it with one of these:",
+    "/schedule 20:00 - today 8 PM IST (tomorrow if passed)",
+    "/schedule 2 hours",
+    "/schedule 27/12/2026 09:30",
+    "/schedule 20:00 expired - only expired users",
+    "/schedule 20:00 alerts - only users with alerts on",
+    "",
+    "/schedule list - waiting messages",
+    "/schedule cancel 1 - cancel number 1",
+    "Keep the message in this chat until it is sent. It goes out in parts (about 25 users every 5 minutes).",
+  ]],
   ["owner", "owner", "Owner tools", [
     "Plan prices: Panel > Plans > Edit 1, then send: 250 3 (that is Rs 250 and $3).",
     "New plan: Panel > Plans > Add plan, then send: 2 weeks | 120 | 1.50",
@@ -296,7 +344,210 @@ const GUIDE = [
     "Activity log: Panel > Activity log shows who changed what and when.",
     "/backup sends you a file with users and plans.",
   ]],
+  ["export", "owner", "Export (CSV)", [
+    "/export - users list (ID, joined, paid until, banned, sudo, alerts)",
+    "/export payments - payment records",
+    "Opens in Excel or Google Sheets.",
+    "Panel: Users & stats > Export users CSV",
+  ]],
+  ["maintenance", "owner", "Maintenance mode", [
+    "Stops the bot for users while you work on it.",
+    "/maintenance on Back in 1 hour - users see your text",
+    "/maintenance off",
+    "/maintenance - shows the status",
+    "Owner and sudo users can still use the bot.",
+    "Panel: Settings > Maintenance on / off",
+  ]],
+  ["feedback", "owner", "Feedback", [
+    "Users send: /feedback 5 Great bot!",
+    "(the 1-5 rating first is optional)",
+    "You get 'Feedback from ...' - reply to it to answer the user.",
+    "/stats shows the average rating.",
+  ]],
 ];
+
+const human = (ms) => {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  if (sec < 90) return `${sec} second${sec === 1 ? "" : "s"}`;
+  const m = Math.round(sec / 60);
+  if (m < 90) return `${m} minute${m === 1 ? "" : "s"}`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `${h} hour${h === 1 ? "" : "s"}`;
+  const d = Math.round(h / 24);
+  return `${d} day${d === 1 ? "" : "s"}`;
+};
+
+async function rememberUser(env, from) {
+  const name = [from.first_name, from.last_name].filter(Boolean).join(" ");
+  const un = (from.username || "").toLowerCase();
+  const sig = JSON.stringify({ n: name, u: un });
+  const cur = await env.DB.get(`pf:${from.id}`);
+  if (cur === sig) return;
+  await env.DB.put(`pf:${from.id}`, sig);
+  if (un) await env.DB.put(`un:${un}`, String(from.id));
+}
+
+async function giveTrial(env, id, cfg) {
+  if (!cfg.trial.on) return "The free trial is not available right now.";
+  const ac = await getAccess(env, id);
+  if (ac.paid) return "You already have a paid plan.";
+  if (await env.DB.get(`tr:${id}`)) return "You already used your free trial. See /plans for paid plans.";
+  const exp = Date.now() + cfg.trial.ms;
+  await env.DB.put(`p:${id}`, String(exp), { metadata: { exp } });
+  await env.DB.put(`pd:${id}`, String(cfg.trial.ms));
+  await env.DB.put(`tr:${id}`, "1");
+  return `Your free trial (${human(cfg.trial.ms)}) is active until ${fmtT(exp)}. Enjoy!`;
+}
+
+async function userInfoText(env, uid) {
+  const cfg = await getCfg(env);
+  const joined = await env.DB.get(`u:${uid}`);
+  const ac = await getAccess(env, uid);
+  const oldExp = Number((await env.DB.get(`p:${uid}`)) || 0);
+  const cp = JSON.parse((await env.DB.get(`cp:${uid}`)) || "null");
+  const pf = JSON.parse((await env.DB.get(`pf:${uid}`)) || "null");
+  return [
+    smallcaps("◈ user info"),
+    `ID: ${uid}`,
+    ...(pf ? [`Name: ${pf.n || "-"}${pf.u ? " (@" + pf.u + ")" : ""}`] : []),
+    `Known to bot: ${joined ? "yes" : "no"}${Number(joined) > 1e12 ? " (joined " + fmtT(Number(joined)) + ")" : ""}`,
+    `Plan: ${ac.paid ? "Paid until " + fmtT(ac.exp) : oldExp ? "Expired on " + fmtT(oldExp) : "Free (" + ac.used + "/" + cfg.freelimit + " links used today)"}`,
+    `Free trial used: ${(await env.DB.get(`tr:${uid}`)) ? "yes" : "no"}`,
+    `Coupon waiting: ${cp ? cp.name + " (" + cp.pct + "% off)" : "none"}`,
+    `Banned: ${(await env.DB.get(`ban:${uid}`)) ? "yes" : "no"}`,
+    `Sudo: ${(await env.DB.get(`a:${uid}`)) ? "yes" : "no"}`,
+    `Upload alerts: ${(await env.DB.get(`nf:${uid}`)) ? "on" : "off"}`,
+  ].join("\n");
+}
+
+async function findUserText(env, q0) {
+  const q = String(q0 || "").replace(/^@/, "").trim();
+  if (!q) return "Usage: /find ID or /find @username\nExamples: /find 5551234567   /find @rahul_x";
+  const uid = /^\d{5,15}$/.test(q) ? q : await env.DB.get(`un:${q.toLowerCase()}`);
+  if (!uid) return "No user found. The bot learns a @username when that person opens the bot with /start.";
+  return userInfoText(env, uid);
+}
+
+const csvCell = (v) => {
+  const t = String(v === undefined || v === null ? "" : v);
+  return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+};
+
+async function sendExport(env, chat, kind) {
+  const rows = [];
+  if (kind === "payments") {
+    rows.push(["time_ist", "user_id", "plan", "until_ist", "given_by", "gift"]);
+    let cursor, gets = 0;
+    do {
+      const pg = await env.DB.list({ prefix: "pay:", cursor });
+      for (const k of pg.keys) {
+        let m = k.metadata;
+        if (!m && gets < 25) {
+          gets++;
+          const v = JSON.parse((await env.DB.get(k.name)) || "{}");
+          m = { label: v.label || (v.days ? v.days + " days" : ""), exp: v.exp, by: v.by, gift: v.gift };
+        }
+        const [ts, uid] = k.name.slice(4).split(":");
+        m = m || {};
+        rows.push([fmtDT(Number(ts)), uid, m.label || "", m.exp ? fmtDT(m.exp) : "", m.by || "", m.gift ? "yes" : ""]);
+      }
+      cursor = pg.list_complete ? undefined : pg.cursor;
+    } while (cursor);
+  } else {
+    const paid = new Map((await listPaid(env)).map((x) => [x.id, x.exp]));
+    const banned = new Set(await listKeys(env, "ban:"));
+    const sudoS = new Set(await listKeys(env, "a:"));
+    const alerts = new Set(await listKeys(env, "nf:"));
+    rows.push(["user_id", "joined_ist", "paid_until_ist", "banned", "sudo", "alerts"]);
+    let cursor;
+    do {
+      const pg = await env.DB.list({ prefix: "u:", cursor });
+      for (const k of pg.keys) {
+        const uid = k.name.slice(2);
+        const exp = paid.get(uid) || 0;
+        rows.push([uid, k.metadata && k.metadata.t ? fmtDT(k.metadata.t) : "", exp > Date.now() ? fmtDT(exp) : exp ? "expired" : "", banned.has(uid) ? "yes" : "", sudoS.has(uid) ? "yes" : "", alerts.has(uid) ? "yes" : ""]);
+      }
+      cursor = pg.list_complete ? undefined : pg.cursor;
+    } while (cursor);
+  }
+  const csv = rows.map((r) => r.map(csvCell).join(",")).join("\n");
+  return tgDoc(env, chat, `${kind}-${today()}.csv`, csv, kind === "payments" ? "Payment records (IST)." : "Users list (IST).", "text/csv");
+}
+
+async function expiringReport(env, remind, win) {
+  const now = Date.now();
+  const soon = (await listPaid(env)).filter((x) => x.exp > now && x.exp - now <= win.ms).sort((p1, p2) => p1.exp - p2.exp);
+  if (!soon.length) return { text: `No plans end within ${win.label}.`, sent: 0 };
+  if (remind) {
+    let sent = 0, left = 0;
+    for (const x of soon) {
+      if ((await env.DB.get(`rm:${x.id}`)) === String(x.exp)) continue;
+      if (sent >= 12) { left++; continue; }
+      const r = await tg(env, "sendMessage", { chat_id: x.id, text: `Reminder: your paid plan ends on ${fmtT(x.exp)}. See /plans and contact the owner to renew.` });
+      if (r.ok) sent++;
+      await env.DB.put(`rm:${x.id}`, String(x.exp), { expirationTtl: 864000 });
+    }
+    return { text: `Reminder sent to ${sent} user(s).${left ? ` ${left} more waiting - send /expiring remind again.` : ""}`, sent };
+  }
+  const lines = soon.slice(0, 40).map((x, n) => `${n + 1}. ${x.id} – ${human(x.exp - now)} left (${fmtT(x.exp)})`);
+  return { text: [`${smallcaps("◈ plans ending soon")} (next ${win.label})`, ...lines, "", "Send reminders now: /expiring remind"].join("\n"), sent: 0 };
+}
+
+const SCHEDULE_USAGE = [
+  "Reply to the message you want to send, then use one of these:",
+  "/schedule 20:00 - today 8 PM IST (tomorrow if it has passed)",
+  "/schedule 2 hours - after 2 hours",
+  "/schedule 27/12/2026 09:30 - a date and time (IST)",
+  "Add who gets it at the end: all (default), expired, alerts",
+  "Example: /schedule 20:00 expired",
+  "",
+  "/schedule list - see waiting messages",
+  "/schedule cancel 1 - cancel number 1",
+].join("\n");
+
+async function scheduleListText(env) {
+  const keys = (await env.DB.list({ prefix: "sch:", limit: 20 })).keys;
+  if (!keys.length) return "No scheduled messages.";
+  const rows = [];
+  for (const [n, k] of keys.entries()) {
+    const job = JSON.parse((await env.DB.get(k.name)) || "{}");
+    rows.push(`${n + 1}. ${fmtDT(Number(k.name.split(":")[1]))} – to ${job.aud || "all"} – by ${job.name || job.by}`);
+  }
+  return [`${smallcaps("◈ scheduled messages")}`, ...rows, "", "Cancel: /schedule cancel 1"].join("\n");
+}
+
+async function runSchedules(env) {
+  const now = String(Date.now()).padStart(14, "0");
+  const page = await env.DB.list({ prefix: "sch:", limit: 5 });
+  for (const k of page.keys) {
+    const due = k.name.split(":")[1];
+    if (due > now) break;
+    const job = JSON.parse((await env.DB.get(k.name)) || "null");
+    if (!job) { await env.DB.delete(k.name); continue; }
+    const prefix = job.aud === "expired" ? "p:" : job.aud === "alerts" ? "nf:" : "u:";
+    const pg = await env.DB.list({ prefix, limit: job.aud === "expired" ? 12 : 25, cursor: job.cursor });
+    let sent = 0;
+    for (const key of pg.keys) {
+      const uid = key.name.slice(prefix.length);
+      if (job.aud === "expired") {
+        const exp = Number((key.metadata && key.metadata.exp) || (await env.DB.get(key.name)) || 0);
+        if (!exp || exp > Date.now()) continue;
+      }
+      const r = await tg(env, "copyMessage", { chat_id: uid, from_chat_id: job.from, message_id: job.mid });
+      if (r.ok) sent++;
+    }
+    job.sent = (job.sent || 0) + sent;
+    if (pg.list_complete) {
+      await env.DB.delete(k.name);
+      await tg(env, "sendMessage", { chat_id: job.from, text: `Scheduled message finished: sent to ${job.sent} user(s).` });
+      await logAct(env, { id: job.by, first_name: job.name, username: job.un }, `Scheduled message finished (${job.aud}): sent to ${job.sent} users`);
+    } else {
+      job.cursor = pg.cursor;
+      await env.DB.put(k.name, JSON.stringify(job));
+    }
+    break;
+  }
+}
 
 async function listPaid(env) {
   const out = [];
@@ -324,6 +575,7 @@ async function statsText(env) {
   const alerts = (await listKeys(env, "nf:")).length;
   const coupons = (await listKeys(env, "cpn:")).length;
   const fresh = Number((await env.DB.get(`ns:${today()}`)) || 0);
+  const fb = JSON.parse((await env.DB.get("fbs")) || '{"n":0,"sum":0}');
   return [
     smallcaps("◈ bot stats"),
     `Total users: ${users.length}`,
@@ -334,6 +586,7 @@ async function statsText(env) {
     `Banned users: ${banned}`,
     `Sudo users: ${sudo}`,
     `Coupons: ${coupons}`,
+    `Feedback rating: ${fb.n ? (fb.sum / fb.n).toFixed(1) + "/5 (" + fb.n + " ratings)" : "no ratings yet"}`,
   ].join("\n");
 }
 
@@ -375,11 +628,11 @@ const plansText = (cfg, pct, banner) => {
   return out.join("\n");
 };
 
-const plansKb = (env) => ({
-  reply_markup: { inline_keyboard: [[
-    { text: smallcaps("Buy now"), url: `tg://user?id=${env.OWNER_ID}` },
-    { text: smallcaps("Sample"), callback_data: "preview" },
-  ]] },
+const plansKb = (env, cfg) => ({
+  reply_markup: { inline_keyboard: [
+    [{ text: smallcaps("Buy now"), url: `tg://user?id=${env.OWNER_ID}` }, { text: smallcaps("Sample"), callback_data: "preview" }],
+    ...(cfg && cfg.trial && cfg.trial.on ? [[{ text: smallcaps("Free trial"), callback_data: "trial" }]] : []),
+  ] },
 });
 
 async function sendPlans(env, id, cfg, extra) {
@@ -510,7 +763,12 @@ async function panelView(env, page, viewer = { owner: true, rights: ALL_RIGHTS }
     kb.push([b("All yes", `pa:sra:${uid}:1`), b("All no", `pa:sra:${uid}:0`)], [b("Remove sudo", `pa:srm:${uid}`), b("Back", "pn:sudo")]);
     return { text: `${smallcaps("◈ rights")}: ${sudoLabel({ ...sd, id: uid })}\nID: ${uid}\nRights on: ${sd.rights.length} of ${ALL_RIGHTS.length}`, kb };
   }
-  if (page === "users") return { text: await statsText(env), kb: [[b("Refresh", "pn:users")], back] };
+  if (page === "users") {
+    const kb = [[b("Refresh", "pn:users"), b("Find user", "pa:findask")]];
+    if (viewer.owner) kb.push([b("Export users CSV", "pa:export")]);
+    kb.push(back);
+    return { text: await statsText(env), kb };
+  }
   if (page === "plans") {
     const lines = cfg.plans.map((p, n) => `${n + 1}. ${p.label} – ₹${p.inr} / $${p.usd}${p.featured ? " ★" : ""}`);
     const kb = cfg.plans.map((p, n) => [b(`Edit ${n + 1}`, `pa:pe:${p.id}`), b(`Delete ${n + 1}`, `pn:confdel:${p.id}`), b(`Best ${n + 1}`, `pa:pb:${p.id}`)]);
@@ -540,7 +798,7 @@ async function panelView(env, page, viewer = { owner: true, rights: ALL_RIGHTS }
     const paid = (await listPaid(env)).filter((x) => x.exp > Date.now());
     return {
       text: `${smallcaps("◈ paid plans")}\nActive paid users: ${paid.length}\n\nGive a plan: /addpaid ID 12 hours\nRemove a plan: /removepaid ID`,
-      kb: [[b("List paid users", "pa:listpaid")], back],
+      kb: [[b("List paid users", "pa:listpaid")], [b("Expiring soon", "pa:expiring"), b("Remind them", "pa:expremind")], back],
     };
   }
   if (page === "fsub") {
@@ -579,14 +837,15 @@ async function panelView(env, page, viewer = { owner: true, rights: ALL_RIGHTS }
   }
   if (page === "broadcast") {
     return {
-      text: `${smallcaps("◈ broadcast")}\nWrite your message, then reply to it with one of these:\n\n/broadcast - all users\n/broadcast_expired - expired paid users\n/notify_send - users who turned alerts on`,
-      kb: [back],
+      text: `${smallcaps("◈ broadcast")}\nWrite your message, then reply to it with one of these:\n\n/broadcast - all users\n/broadcast_expired - expired paid users\n/notify_send - users who turned alerts on\n\nLater: reply with /schedule 20:00 (see How to use)`,
+      kb: [[b("Scheduled messages", "pa:schlist")], back],
     };
   }
   if (page === "settings") {
+    const maintOn = !!(await env.DB.get("maint"));
     return {
-      text: `${smallcaps("◈ settings")}\nFree users: ${onoff(cfg.free)}\nFree links per day: ${cfg.freelimit}\nWelcome text: ${cfg.welcome ? "custom" : "default"}\nWelcome photo: ${cfg.startphoto ? "set" : "not set"}\nPlans photo: ${cfg.plansphoto ? "set" : "not set"}\nPayment details: ${cfg.payinfo ? "set" : "not set"}\n\nChange: /set_welcome, /set_start_photo, /set_plans_photo, /set_pay`,
-      kb: [[b("Free on", "pa:free_on"), b("Free off", "pa:free_off")], [b("Limit -1", "pa:lim_down"), b("Limit +1", "pa:lim_up")], back],
+      text: `${smallcaps("◈ settings")}\nFree users: ${onoff(cfg.free)}\nFree links per day: ${cfg.freelimit}\nWelcome text: ${cfg.welcome ? "custom" : "default"}\nWelcome photo: ${cfg.startphoto ? "set" : "not set"}\nPlans photo: ${cfg.plansphoto ? "set" : "not set"}\nPayment details: ${cfg.payinfo ? "set" : "not set"}\nFree trial: ${cfg.trial.on ? "ON (" + human(cfg.trial.ms) + ")" : "OFF"}\nMaintenance mode: ${maintOn ? "ON" : "OFF"}\n\nChange: /set_welcome, /set_start_photo, /set_plans_photo, /set_pay`,
+      kb: [[b("Free on", "pa:free_on"), b("Free off", "pa:free_off")], [b("Limit -1", "pa:lim_down"), b("Limit +1", "pa:lim_up")], [b("Trial on", "pa:trial_on"), b("Trial off", "pa:trial_off")], [b("Maintenance on", "pa:maint_on"), b("Maintenance off", "pa:maint_off")], back],
     };
   }
   const items = [
@@ -607,9 +866,12 @@ function panelRight(data) {
     return ({ users: "stats", paid: "paid", fsub: "fsub", samples: "samples", coupons: "coupons", auto: "settings", broadcast: "broadcast", settings: "settings" })[pg] || null;
   }
   const act = data.slice(3);
-  if (/^(pe:|pdy:|pb:|padd|perks|footer|sale_|sudo|sr:|sra:|srm:)/.test(act)) return "owner";
+  if (/^(pe:|pdy:|pb:|padd|perks|footer|sale_|sudo|sr:|sra:|srm:|maint_|export)/.test(act)) return "owner";
   if (act.startsWith("fsub_")) return "fsub";
-  if (/^(ad_|prot_|free_|lim_)/.test(act)) return "settings";
+  if (/^(ad_|prot_|free_|lim_|trial_)/.test(act)) return "settings";
+  if (act === "expiring" || act === "expremind") return "paid";
+  if (act === "schlist") return "broadcast";
+  if (act === "findask") return "stats";
   if (act === "clear_prev" || act === "show_prev") return "samples";
   if (act === "listpaid") return "paid";
   return null;
@@ -661,6 +923,26 @@ async function handlePanel(env, cq) {
       await L(`${was && !wasOn ? "Set" : "Cleared"} best package: ${was ? was.label : pid}`);
       await putCfg(env, cfg); page = "plans";
     }
+    else if (act === "trial_on" || act === "trial_off") { cfg.trial.on = act === "trial_on"; await putCfg(env, cfg); await L(`Free trial turned ${cfg.trial.on ? "on" : "off"} (panel)`); page = "settings"; }
+    else if (act === "maint_on" || act === "maint_off") {
+      if (act === "maint_on") await env.DB.put("maint", "The bot is under maintenance. Please try again in a little while.");
+      else await env.DB.delete("maint");
+      await L(`Maintenance mode turned ${act === "maint_on" ? "on" : "off"} (panel)`);
+      page = "settings";
+    }
+    else if (act === "expiring" || act === "expremind") {
+      const rep = await expiringReport(env, act === "expremind", { ms: 3 * DAY, label: "3 days" });
+      if (act === "expremind" && rep.sent) await L(`Sent expiry reminders to ${rep.sent} users (panel)`);
+      return tg(env, "sendMessage", { chat_id: chat, text: rep.text });
+    }
+    else if (act === "schlist") return tg(env, "sendMessage", { chat_id: chat, text: await scheduleListText(env) });
+    else if (act === "export") {
+      await L("Exported users CSV (panel)");
+      const r = await sendExport(env, chat, "users");
+      if (!r.ok) return tg(env, "sendMessage", { chat_id: chat, text: `Export failed: ${r.description}` });
+      return;
+    }
+    else if (act === "findask") return ask({ act: "find" }, "Send the user's ID or @username.\n\nExamples: 5551234567 or @rahul_x\n\nSend cancel to stop. This waits 5 minutes.");
     else if (act === "sudoadd") return ask({ act: "sudoadd" }, "Send the person's Telegram ID (numbers), or forward any message from that person to me.\n\nSend cancel to stop. This waits 5 minutes.");
     else if (act.startsWith("sr:")) {
       const [, uid, right, val] = act.split(":");
@@ -703,13 +985,16 @@ async function handleCb(env, cq) {
   const id = cq.from.id;
   await tg(env, "answerCallbackQuery", { callback_query_id: cq.id });
   if (await env.DB.get(`ban:${id}`)) return;
+  const mt = await env.DB.get("maint");
+  if (mt && String(id) !== String(env.OWNER_ID) && !(await env.DB.get(`a:${id}`))) return tg(env, "sendMessage", { chat_id: id, text: mt });
   if (cq.data && (cq.data.startsWith("pn:") || cq.data.startsWith("pa:"))) return handlePanel(env, cq);
   const cfg = await getCfg(env);
   if (cq.data === "preview") {
     if (!cfg.previews.length) return tg(env, "sendMessage", { chat_id: id, text: "No sample is available right now." });
     return sendPreview(env, id, cfg);
   }
-  if (cq.data === "plans") return sendPlans(env, id, cfg, plansKb(env));
+  if (cq.data === "plans") return sendPlans(env, id, cfg, plansKb(env, cfg));
+  if (cq.data === "trial") return tg(env, "sendMessage", { chat_id: id, text: await giveTrial(env, id, cfg) });
   if (cq.data === "myplan") {
     const ac = await getAccess(env, id);
     let t;
@@ -793,6 +1078,7 @@ async function handlePending(env, id, pend, text, say, fwd, hiddenFwd, actor) {
     cfg.sale = { pct, until: Date.now() + d.ms };
     return done(`Sale started: ${pct}% off until ${fmtT(cfg.sale.until)}.`);
   }
+  if (pend.act === "find") return say(await findUserText(env, text.trim()));
   if (pend.act === "sudoadd") {
     const uid = fwd ? String(fwd.id) : /^\d{5,15}$/.test((text || "").trim()) ? text.trim() : "";
     if (!uid) return retry(hiddenFwd ? "That person hides their profile, so I cannot read the ID. Please type the ID (numbers)." : "Send the ID as numbers only, or forward a message from that person.");
@@ -826,12 +1112,16 @@ async function handle(env, msg) {
   if (cmd === "/id") return say(`Your ID: ${id}`);
   if (await env.DB.get(`ban:${id}`)) return;
   if (!(await env.DB.get(`u:${id}`))) {
-    await env.DB.put(`u:${id}`, String(Date.now()));
+    await env.DB.put(`u:${id}`, String(Date.now()), { metadata: { t: Date.now() } });
     const nk = `ns:${today()}`;
     await env.DB.put(nk, String(Number((await env.DB.get(nk)) || 0) + 1), { expirationTtl: 172800 });
   }
 
+  const maint = await env.DB.get("maint");
+  if (maint && !isAdmin) return say(maint);
+
   if (cmd === "/start") {
+    await rememberUser(env, msg.from);
     if (!a) return sendWelcome(env, id, msg.from.first_name || "there", await getCfg(env), isAdmin);
     const [first, last, sig] = a.split("-");
     if (sig !== (await sign(env, `${first}-${last}`))) return say("This link is invalid.");
@@ -881,7 +1171,7 @@ async function handle(env, msg) {
     return;
   }
 
-  if (cmd === "/plans") return sendPlans(env, id, await getCfg(env), plansKb(env));
+  if (cmd === "/plans") { const c1 = await getCfg(env); return sendPlans(env, id, c1, plansKb(env, c1)); }
 
   if (cmd === "/redeem") {
     const name = (a || "").toUpperCase();
@@ -905,6 +1195,25 @@ async function handle(env, msg) {
     if (ac.paid) return say(`Your paid plan is active until ${fmtT(ac.exp)}.`);
     if (!cfg.free) return say("You do not have a paid plan. This content is for paid users only.", ownerBtn);
     return say(`Free plan: ${ac.used}/${cfg.freelimit} links used today. See /plans for a paid plan.`, ownerBtn);
+  }
+
+  if (cmd === "/trial") return say(await giveTrial(env, id, await getCfg(env)));
+
+  if (cmd === "/feedback") {
+    const m = text.replace(/^\S+\s*/, "").trim();
+    if (!m) return say("Usage: /feedback <your message>\nOptional rating first (1 to 5): /feedback 5 Great bot!");
+    if (await env.DB.get(`fbk:${id}`)) return say("Please wait a minute before sending more feedback.");
+    await env.DB.put(`fbk:${id}`, "1", { expirationTtl: 60 });
+    const rm = /^([1-5])\s+([\s\S]+)$/.exec(m);
+    const rating = rm ? Number(rm[1]) : 0;
+    const body = rm ? rm[2] : m;
+    if (rating) {
+      const st = JSON.parse((await env.DB.get("fbs")) || '{"n":0,"sum":0}');
+      st.n += 1; st.sum += rating;
+      await env.DB.put("fbs", JSON.stringify(st));
+    }
+    await tg(env, "sendMessage", { chat_id: env.OWNER_ID, text: `Feedback from ${msg.from.first_name || "User"} (ID ${id}):${rating ? "\nRating: " + rating + "/5" : ""}\n\n${body}\n\nReply to this message to answer.` });
+    return say("Thank you! Your feedback was sent to the owner.");
   }
 
   if (cmd === "/support") {
@@ -932,7 +1241,9 @@ async function handle(env, msg) {
       helpRow("/plans", "paid plans and prices"),
       helpRow("/preview", "see a free sample"),
       helpRow("/myplan", "see your plan"),
+      helpRow("/trial", "try paid access once for free"),
       helpRow("/redeem CODE", "use a discount coupon"),
+      helpRow("/feedback 5 text", "rate us or send feedback"),
       helpRow("/support message", "send a message to the owner"),
       helpRow("/notify on|off", "alerts for new uploads"),
       helpRow("/id", "your telegram id"),
@@ -944,7 +1255,7 @@ async function handle(env, msg) {
   const needRight = NEEDS[cmd];
   if (needRight && !can(needRight)) return say(needRight === "owner" ? "Only the owner can do this." : "You do not have the right for this. Ask the owner.");
 
-  const supp = msg.reply_to_message && /^Support from .* \(ID (\d+)\):/.exec(msg.reply_to_message.text || "");
+  const supp = msg.reply_to_message && /^(?:Support|Feedback) from .* \(ID (\d+)\):/.exec(msg.reply_to_message.text || "");
   if (supp && !text.startsWith("/")) {
     if (text) await tg(env, "sendMessage", { chat_id: supp[1], text: `Reply from support:\n\n${text}` });
     else await tg(env, "copyMessage", { chat_id: supp[1], from_chat_id: id, message_id: msg.message_id });
@@ -988,23 +1299,103 @@ async function handle(env, msg) {
   if (cmd === "/stats") return say(await statsText(env));
   if (cmd === "/info") {
     if (!a) return say("Usage: /info USER_ID");
-    const cfg = await getCfg(env);
-    const joined = await env.DB.get(`u:${a}`);
-    const ac = await getAccess(env, a);
-    const oldExp = Number((await env.DB.get(`p:${a}`)) || 0);
-    const cp = JSON.parse((await env.DB.get(`cp:${a}`)) || "null");
-    const lines = [
-      smallcaps("◈ user info"),
-      `ID: ${a}`,
-      `Known to bot: ${joined ? "yes" : "no"}${Number(joined) > 1e12 ? " (joined " + fmtT(Number(joined)) + ")" : ""}`,
-      `Plan: ${ac.paid ? "Paid until " + fmtT(ac.exp) : oldExp ? "Expired on " + fmtT(oldExp) : "Free (" + ac.used + "/" + cfg.freelimit + " links used today)"}`,
-      `Coupon waiting: ${cp ? cp.name + " (" + cp.pct + "% off)" : "none"}`,
-      `Banned: ${(await env.DB.get(`ban:${a}`)) ? "yes" : "no"}`,
-      `Sudo: ${(await env.DB.get(`a:${a}`)) ? "yes" : "no"}`,
-      `Upload alerts: ${(await env.DB.get(`nf:${a}`)) ? "on" : "off"}`,
-    ];
-    return say(lines.join("\n"));
+    return say(await userInfoText(env, a));
   }
+  if (cmd === "/find") return say(await findUserText(env, a));
+
+  if (cmd === "/expiring") {
+    const remind = a === "remind";
+    const parts = text.split(/\s+/).slice(remind ? 2 : 1);
+    const win = parts.length ? parseDuration(parts) : { ms: 3 * DAY, label: "3 days" };
+    if (!win) return say("Usage: /expiring [time]\nExamples: /expiring, /expiring 7 days, /expiring remind 2 days");
+    const rep = await expiringReport(env, remind, win);
+    if (remind && rep.sent) await L(`Sent expiry reminders to ${rep.sent} users`);
+    return say(rep.text);
+  }
+
+  if (cmd === "/gift") {
+    const d = parseDuration(text.split(/\s+/).slice(2));
+    if (!a || !/^\d{5,15}$/.test(a) || !d) return say("Usage: /gift ID <time>\nExamples:\n/gift 5551234567 1 day\n/gift 5551234567 3 hours");
+    const old = Number((await env.DB.get(`p:${a}`)) || 0);
+    const exp = Math.max(old, Date.now()) + d.ms;
+    await env.DB.put(`p:${a}`, String(exp), { metadata: { exp } });
+    await env.DB.put(`pd:${a}`, String(d.ms));
+    const meta = { label: d.label, exp, by: id, gift: true };
+    await env.DB.put(`pay:${String(Date.now()).padStart(14, "0")}:${a}`, JSON.stringify(meta), { metadata: meta });
+    await tg(env, "sendMessage", { chat_id: a, text: `🎁 You got a gift! Your paid plan is active until ${fmtT(exp)}.` });
+    await L(`Gifted ${d.label} of paid plan to ${a}`);
+    return say(`Gift sent to ${a}: ${d.label} (until ${fmtT(exp)}).`);
+  }
+
+  if (cmd === "/set_trial") {
+    const cfg = await getCfg(env);
+    if (a === "off" || a === "on") {
+      cfg.trial.on = a === "on"; await putCfg(env, cfg);
+      await L(`Free trial turned ${a}`);
+      return say(`Free trial is now ${a}.`);
+    }
+    const d = parseDuration(text.split(/\s+/).slice(1));
+    if (!d || d.ms > 30 * DAY) return say(`Free trial: ${cfg.trial.on ? "on" : "off"}, ${human(cfg.trial.ms)} for each person (one time).\nChange: /set_trial 2 hours\nTurn off: /set_trial off`);
+    cfg.trial.ms = d.ms; cfg.trial.on = true; await putCfg(env, cfg);
+    await L(`Free trial set to ${d.label}`);
+    return say(`Free trial is now ${d.label} for each person (one time).`);
+  }
+
+  if (cmd === "/maintenance") {
+    if (a === "off") { await env.DB.delete("maint"); await L("Maintenance mode turned off"); return say("Maintenance mode is off. The bot works for everyone."); }
+    if (a === "on") {
+      const m = (text.replace(/^\S+\s+\S+\s*/, "").trim() || "The bot is under maintenance. Please try again in a little while.").slice(0, 300);
+      await env.DB.put("maint", m);
+      await L("Maintenance mode turned on");
+      return say(`Maintenance mode is ON. Users will see:\n\n${m}\n\nOwner and sudo users can still use the bot. Turn off: /maintenance off`);
+    }
+    const cur = await env.DB.get("maint");
+    return say(`Maintenance mode is ${cur ? "ON" : "off"}.\nStart: /maintenance on Back in 1 hour\nStop: /maintenance off`);
+  }
+
+  if (cmd === "/export") {
+    const kind = a === "payments" ? "payments" : "users";
+    await L(`Exported ${kind} CSV`);
+    const r = await sendExport(env, id, kind);
+    return r.ok ? undefined : say(`Export failed: ${r.description}`);
+  }
+
+  if (cmd === "/schedule") {
+    const toks = text.split(/\s+/).slice(1);
+    if (toks[0] === "list") return say(await scheduleListText(env));
+    if (toks[0] === "cancel") {
+      const keys = (await env.DB.list({ prefix: "sch:", limit: 20 })).keys;
+      const k = keys[Number(toks[1]) - 1];
+      if (!k) return say("No such number. See: /schedule list");
+      await env.DB.delete(k.name);
+      await L("Cancelled a scheduled message");
+      return say("Scheduled message cancelled.");
+    }
+    if (!msg.reply_to_message || !toks.length) return say(SCHEDULE_USAGE);
+    let aud = "all";
+    if (["all", "expired", "alerts"].includes(toks[toks.length - 1])) aud = toks.pop();
+    const clock = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ""); return m && Number(m[1]) < 24 && Number(m[2]) < 60 ? [Number(m[1]), Number(m[2])] : null; };
+    const ist = new Date(Date.now() + 19800000);
+    let due = null;
+    const dm = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(toks[0] || "");
+    if (dm && clock(toks[1])) {
+      const [hh, mi] = clock(toks[1]);
+      due = Date.UTC(Number(dm[3]), Number(dm[2]) - 1, Number(dm[1]), hh, mi) - 19800000;
+    } else if (toks.length === 1 && clock(toks[0])) {
+      const [hh, mi] = clock(toks[0]);
+      due = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), hh, mi) - 19800000;
+      if (due <= Date.now()) due += DAY;
+    } else {
+      const d = parseDuration(toks);
+      if (d) due = Date.now() + d.ms;
+    }
+    if (!due || due <= Date.now() || due > Date.now() + 60 * DAY) return say(SCHEDULE_USAGE);
+    const job = { from: id, mid: msg.reply_to_message.message_id, aud, by: id, name: msg.from.first_name || "", un: msg.from.username || "", sent: 0 };
+    await env.DB.put(`sch:${String(due).padStart(14, "0")}:${Math.random().toString(36).slice(2, 7)}`, JSON.stringify(job));
+    await L(`Scheduled a message for ${fmtDT(due)} (to ${aud})`);
+    return say(`Scheduled for ${fmtDT(due)} to: ${aud}.\nKeep the message in this chat until it is sent.\nSee all: /schedule list`);
+  }
+
   if (cmd === "/backup") {
     if (!isOwner) return say("Only the owner can do this.");
     const coupons = [];
@@ -1039,15 +1430,15 @@ async function handle(env, msg) {
   if (cmd === "/help") {
     const S = [
       ["upload", "files", [["send any file", "get a link for it"], ["/genlink", "link for a replied message"], ["/batch first last", "link for many files"]]],
-      ["broadcast", "broadcast", [["/broadcast", "send to all (reply to a message)"], ["/broadcast_expired", "message expired users (reply)"], ["/notify_send", "message alert subscribers (reply)"]]],
+      ["broadcast", "broadcast", [["/broadcast", "send to all (reply to a message)"], ["/broadcast_expired", "message expired users (reply)"], ["/notify_send", "message alert subscribers (reply)"], ["/schedule 20:00", "send a message later (reply)"]]],
       ["ban", "ban", [["/add_banuser ID", "ban a user"], ["/del_banuser ID", "unban a user"], ["/banuser_list", "list banned users"]]],
-      ["paid", "paid plans", [["/addpaid ID 12 hours", "give a paid plan (seconds, minutes, hours, days)"], ["/removepaid ID", "remove a paid plan"], ["/listpaid", "list paid users"], ["/payments", "payment records"]]],
-      ["stats", "stats", [["/users", "total users"], ["/stats", "users, paid users, plans ending soon"], ["/info ID", "details of one user"], ["/clicks link", "how many times a link opened"], ["/top_links", "most opened links"]]],
+      ["paid", "paid plans", [["/addpaid ID 12 hours", "give a paid plan (seconds, minutes, hours, days)"], ["/removepaid ID", "remove a paid plan"], ["/gift ID 1 day", "give a plan as a gift"], ["/expiring", "plans ending soon (/expiring remind)"], ["/listpaid", "list paid users"], ["/payments", "payment records"]]],
+      ["stats", "stats", [["/users", "total users"], ["/stats", "users, paid users, plans ending soon"], ["/info ID", "details of one user"], ["/find @username", "find a user by ID or username"], ["/clicks link", "how many times a link opened"], ["/top_links", "most opened links"]]],
       ["coupons", "coupons", [["/coupon NAME 20", "create a discount coupon"], ["/coupon_del NAME", "remove a coupon"], ["/coupon_list", "list coupons"]]],
       ["fsub", "force subscribe", [["/forcesub on|off", "turn on or off"], ["/add_fsub @channel", "add a channel"], ["/del_fsub @channel", "remove a channel"], ["/fsub_chnl", "list channels"]]],
       ["samples", "samples", [["/add_preview", "add a free sample (reply)"], ["/clear_preview", "remove all samples"]]],
-      ["settings", "settings", [["/free on|off", "free users on or off"], ["/set_free_limit 3", "free links per day"], ["/auto_del 30", "auto delete timer (0 = off)"], ["/protect on|off", "block forward and save"], ["/set_welcome text", "change the welcome text ({name} = user name)"], ["/set_start_photo", "photo for /start (reply to a photo)"], ["/set_plans_photo", "photo for /plans (reply to a photo)"], ["/set_pay details", "payment details under plans"]]],
-      ["owner", "owner only", [["/sale 20 24h", "start a sale (/sale off to stop)"], ["/backup", "download users and plans"], ["/give_sudo ID", "make someone a sudo user"], ["/remove_sudo ID", "remove a sudo user"], ["/sudolist", "list sudo users with names"], ["/payments_clear", "clear payment records"]]],
+      ["settings", "settings", [["/free on|off", "free users on or off"], ["/set_free_limit 3", "free links per day"], ["/auto_del 30", "auto delete timer (0 = off)"], ["/protect on|off", "block forward and save"], ["/set_welcome text", "change the welcome text ({name} = user name)"], ["/set_start_photo", "photo for /start (reply to a photo)"], ["/set_plans_photo", "photo for /plans (reply to a photo)"], ["/set_pay details", "payment details under plans"], ["/set_trial 1 hour", "free trial time (off to stop)"]]],
+      ["owner", "owner only", [["/sale 20 24h", "start a sale (/sale off to stop)"], ["/backup", "download users and plans"], ["/export", "users or payments as CSV"], ["/maintenance on", "stop the bot for users (off to resume)"], ["/give_sudo ID", "make someone a sudo user"], ["/remove_sudo ID", "remove a sudo user"], ["/sudolist", "list sudo users with names"], ["/payments_clear", "clear payment records"]]],
     ];
     const lines = [helpHead("panel"), helpRow("/panel", "buttons menu"), helpRow("/guide", "examples for every command")];
     for (const [right, head, rows] of S) {
@@ -1275,7 +1666,7 @@ async function handle(env, msg) {
     const exp = Math.max(old, Date.now()) + d.ms;
     await env.DB.put(`p:${a}`, String(exp), { metadata: { exp } });
     await env.DB.put(`pd:${a}`, String(d.ms));
-    await env.DB.put(`pay:${String(Date.now()).padStart(14, "0")}:${a}`, JSON.stringify({ label: d.label, exp, by: id }));
+    await env.DB.put(`pay:${String(Date.now()).padStart(14, "0")}:${a}`, JSON.stringify({ label: d.label, exp, by: id }), { metadata: { label: d.label, exp, by: id } });
     await tg(env, "sendMessage", { chat_id: a, text: `Your paid plan is now active until ${fmtT(exp)}.` });
     const cp = JSON.parse((await env.DB.get(`cp:${a}`)) || "null");
     if (cp) await env.DB.delete(`cp:${a}`);
@@ -1303,7 +1694,7 @@ async function handle(env, msg) {
     for (const k of keys) {
       const [ts, uid] = k.split(":");
       const v = JSON.parse((await env.DB.get(`pay:${k}`)) || "{}");
-      rows.push(`${fmt(Number(ts))} | ${uid} | ${v.label || v.days + " days"}`);
+      rows.push(`${fmt(Number(ts))} | ${uid} | ${v.label || v.days + " days"}${v.gift ? " (gift)" : ""}`);
     }
     return say(rows.join("\n"));
   }
@@ -1351,6 +1742,8 @@ export default {
         { command: "preview", description: smallcaps("See a free sample") },
         { command: "myplan", description: smallcaps("See your plan") },
         { command: "redeem", description: smallcaps("Use a discount coupon") },
+        { command: "trial", description: smallcaps("Try paid access for free") },
+        { command: "feedback", description: smallcaps("Rate us or send feedback") },
         { command: "support", description: smallcaps("Message the owner") },
         { command: "notify", description: smallcaps("Alerts for new uploads") },
         { command: "help", description: smallcaps("Help and contact owner") },
@@ -1365,6 +1758,15 @@ export default {
           { command: "myplan", description: smallcaps("See your plan") },
           { command: "panel", description: smallcaps("Admin buttons menu") },
           { command: "guide", description: smallcaps("How to use, with examples") },
+          { command: "expiring", description: smallcaps("Plans ending soon") },
+          { command: "gift", description: smallcaps("Gift a paid plan") },
+          { command: "schedule", description: smallcaps("Send a message later") },
+          { command: "find", description: smallcaps("Find a user by ID or username") },
+          { command: "export", description: smallcaps("Users or payments as CSV") },
+          { command: "maintenance", description: smallcaps("Stop the bot for users") },
+          { command: "set_trial", description: smallcaps("Free trial time") },
+          { command: "trial", description: smallcaps("Try paid access for free") },
+          { command: "feedback", description: smallcaps("Rate us or send feedback") },
           { command: "sale", description: smallcaps("Start or stop a sale") },
           { command: "stats", description: smallcaps("Users and plan stats") },
           { command: "info", description: smallcaps("Details of one user") },
@@ -1436,6 +1838,8 @@ export default {
       if (ids.length) await tg(env, "deleteMessages", { chat_id: chat, message_ids: ids });
       await env.DB.delete(k.name);
     }
+
+    try { await runSchedules(env); } catch (e) { console.log("schedule error", e.message); }
 
     // Expiry reminders: users whose plan ends within 2 days
     const day = today();
