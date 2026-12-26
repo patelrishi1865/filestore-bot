@@ -168,6 +168,136 @@ async function listSudo(env) {
   return out;
 }
 
+const fmtDT = (ms) => {
+  const d = new Date(ms + 19800000);
+  const two = (n) => String(n).padStart(2, "0");
+  let h = d.getUTCHours();
+  const ap = h >= 12 ? "PM" : "AM";
+  h = h % 12 || 12;
+  return `${two(d.getUTCDate())}/${two(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${two(h)}:${two(d.getUTCMinutes())} ${ap} IST`;
+};
+
+async function logAct(env, from, text) {
+  try {
+    const arr = JSON.parse((await env.DB.get("log")) || "[]");
+    arr.push({
+      t: Date.now(),
+      u: from.id,
+      n: [from.first_name, from.last_name].filter(Boolean).join(" "),
+      un: from.username || "",
+      r: String(from.id) === String(env.OWNER_ID) ? "owner" : "sudo",
+      a: String(text).slice(0, 160),
+    });
+    while (arr.length > 80) arr.shift();
+    await env.DB.put("log", JSON.stringify(arr));
+  } catch (e) { console.log("log failed", e.message); }
+}
+
+const GUIDE = [
+  ["basics", null, "Basics", [
+    "• /panel opens the buttons menu.",
+    "• /help lists every command you are allowed to use.",
+    "• /guide opens this how-to menu.",
+    "• Every user can send /id to the bot to see their own ID number. You need that number for commands like /addpaid.",
+    "• Started something by mistake (like Edit)? Send: cancel",
+    "• The Back button goes one step back.",
+  ]],
+  ["upload", "upload", "How to upload files", [
+    "1. Send any file, photo, video or text to this bot.",
+    "2. The bot saves it and replies with a link.",
+    "3. Share the link. Whoever opens it gets the file.",
+    "",
+    "Link for an older message: reply to that message with",
+    "/genlink",
+    "",
+    "Many files, one link: open the storage channel, copy the link of the FIRST post and of the LAST post, then send:",
+    "/batch https://t.me/c/123/10 https://t.me/c/123/15",
+    "(max 100 files, and you need access to the storage channel)",
+  ]],
+  ["paid", "paid", "Paid plans", [
+    "A user pays you (UPI or crypto) and sends you their ID. Then you activate the plan:",
+    "/addpaid 5551234567 30 days",
+    "/addpaid 5551234567 12 hours",
+    "/addpaid 5551234567 90 minutes",
+    "/addpaid 5551234567 45 seconds",
+    "No unit = days. Giving a plan again adds time on top.",
+    "",
+    "Also: /removepaid 5551234567",
+    "/listpaid shows who is paid, /payments shows past plans.",
+    "Tip: the user sends /id to the bot to get their number.",
+  ]],
+  ["stats", "stats", "Stats and user info", [
+    "/stats - totals: users, paid users, plans ending soon",
+    "/users - total users",
+    "/info 5551234567 - everything about one user",
+    "/top_links - the most opened links",
+    "/clicks https://t.me/YourBot?start=... - how many times one link was opened",
+  ]],
+  ["coupons", "coupons", "Coupons", [
+    "Create: /coupon DIWALI 20 50",
+    "(20% off, works 50 times - the last number is optional)",
+    "The user sends: /redeem DIWALI",
+    "Then their /plans shows the lower prices.",
+    "",
+    "/coupon_list shows all coupons",
+    "/coupon_del DIWALI removes one",
+  ]],
+  ["fsub", "fsub", "Force subscribe", [
+    "Users must join your channel before they get files.",
+    "1. Make this bot an admin in your channel.",
+    "2. /add_fsub @mychannel",
+    "3. /forcesub on",
+    "",
+    "/fsub_chnl lists channels (max 4)",
+    "/del_fsub @mychannel removes one",
+    "/forcesub off turns it off",
+  ]],
+  ["samples", "samples", "Free samples", [
+    "A sample lets buyers try before paying.",
+    "1. Send a sample file to the bot.",
+    "2. Reply to it with /add_preview (max 5)",
+    "",
+    "Users see samples with the Free sample button or /preview, and also when their free limit is over.",
+    "/clear_preview removes all samples.",
+  ]],
+  ["broadcast", "broadcast", "Broadcast", [
+    "1. Write your message to the bot (text, photo, anything).",
+    "2. Reply to that message with one of these:",
+    "/broadcast - to all users",
+    "/broadcast_expired - to users whose paid plan ended",
+    "/notify_send - to users who turned alerts on",
+    "",
+    "With many users the bot sends in parts. It then shows a continue command - reply to the same message with it.",
+  ]],
+  ["ban", "ban", "Ban and unban", [
+    "/add_banuser 5551234567",
+    "/del_banuser 5551234567",
+    "/banuser_list",
+    "A banned user gets no replies from the bot.",
+  ]],
+  ["settings", "settings", "Settings", [
+    "/free off - only paid users get files (on = free users allowed)",
+    "/set_free_limit 3 - free links per day",
+    "/auto_del 30 - files delete after 30 minutes (0 = off)",
+    "/protect on - users cannot forward or save files",
+    "/set_welcome Hello {name}! - welcome text",
+    "/set_start_photo - reply to a photo",
+    "/set_plans_photo - reply to a photo",
+    "/set_pay UPI: name@bank - shown under /plans",
+  ]],
+  ["owner", "owner", "Owner tools", [
+    "Plan prices: Panel > Plans > Edit 1, then send: 250 3 (that is Rs 250 and $3).",
+    "New plan: Panel > Plans > Add plan, then send: 2 weeks | 120 | 1.50",
+    "",
+    "Sale: Panel > Sale, or send /sale 20 24h. Stop with /sale off.",
+    "",
+    "Sudo users: Panel > Sudo users > Add sudo (type the ID or forward their message). Tap a person to set Yes or No for each right.",
+    "",
+    "Activity log: Panel > Activity log shows who changed what and when.",
+    "/backup sends you a file with users and plans.",
+  ]],
+];
+
 async function listPaid(env) {
   const out = [];
   let cursor, gets = 0;
@@ -326,12 +456,39 @@ async function sendWelcome(env, id, name, cfg, isAdmin) {
   return tg(env, "sendMessage", { chat_id: id, text, ...extra });
 }
 
-async function panelView(env, page) {
+async function panelView(env, page, viewer = { owner: true, rights: ALL_RIGHTS }) {
   const cfg = await getCfg(env);
   const b = (t, d) => ({ text: smallcaps(t), callback_data: d });
   const back = [b("Back", "pn:main")];
   const onoff = (v) => (v ? "ON" : "OFF");
   const bn = (t, d) => ({ text: t, callback_data: d });
+  const canView = (r) => !r || viewer.owner || (r !== "owner" && viewer.rights.includes(r));
+  if (page === "log" || page.startsWith("log:")) {
+    const pg = Number(page.split(":")[1]) || 0;
+    const all = JSON.parse((await env.DB.get("log")) || "[]").reverse();
+    const per = 8;
+    const lines = all.slice(pg * per, pg * per + per).map((x, n) =>
+      `${pg * per + n + 1}) ${fmtDT(x.t)}\n   ${x.n || "User"}${x.un ? " (@" + x.un + ")" : ""} • ID ${x.u} [${x.r}]\n   ${x.a}`);
+    const nav = [];
+    if (pg > 0) nav.push(b("Newer", `pn:log:${pg - 1}`));
+    if ((pg + 1) * per < all.length) nav.push(b("Older", `pn:log:${pg + 1}`));
+    const kb = [];
+    if (nav.length) kb.push(nav);
+    kb.push([b("Refresh", `pn:log:${pg}`)], back);
+    return { text: `${smallcaps("◈ activity log")} (${all.length})\n\n${lines.join("\n\n") || "Nothing logged yet."}`, kb };
+  }
+  if (page === "guide") {
+    const open = GUIDE.filter(([, r]) => canView(r));
+    const kb = [];
+    for (let i = 0; i < open.length; i += 2) kb.push(open.slice(i, i + 2).map(([k, , t]) => bn(t, `pn:g:${k}`)));
+    kb.push(back);
+    return { text: `${smallcaps("◈ how to use")}\nTap a topic to see step by step examples.`, kb };
+  }
+  if (page.startsWith("g:")) {
+    const topic = GUIDE.find(([k]) => k === page.slice(2));
+    if (!topic || !canView(topic[1])) return { text: "Topic not found.", kb: [[b("Back", "pn:guide")]] };
+    return { text: `${smallcaps("◈ " + topic[2])}\n\n${topic[3].join("\n")}`, kb: [[b("Back", "pn:guide")]] };
+  }
   if (page === "sudo") {
     const list = await listSudo(env);
     const kb = list.map((x) => [bn(`${sudoLabel(x)} • ${x.n}/${ALL_RIGHTS.length}`, `pn:sudou:${x.id}`)]);
@@ -432,23 +589,21 @@ async function panelView(env, page) {
       kb: [[b("Free on", "pa:free_on"), b("Free off", "pa:free_off")], [b("Limit -1", "pa:lim_down"), b("Limit +1", "pa:lim_up")], back],
     };
   }
-  return {
-    text: `${smallcaps("◈ admin panel")}\nChoose a section.`,
-    kb: [
-      [b("Plans", "pn:plans"), b("Sale", "pn:sale")],
-      [b("Sudo users", "pn:sudo"), b("Users & stats", "pn:users")],
-      [b("Paid plans", "pn:paid"), b("Force subscribe", "pn:fsub")],
-      [b("Samples", "pn:samples"), b("Coupons", "pn:coupons")],
-      [b("Auto-delete & protect", "pn:auto"), b("Broadcast", "pn:broadcast")],
-      [b("Settings", "pn:settings")],
-    ],
-  };
+  const items = [
+    ["Plans", "pn:plans", "owner"], ["Sale", "pn:sale", "owner"], ["Sudo users", "pn:sudo", "owner"], ["Activity log", "pn:log", "owner"],
+    ["Users & stats", "pn:users", "stats"], ["Paid plans", "pn:paid", "paid"], ["Force subscribe", "pn:fsub", "fsub"], ["Samples", "pn:samples", "samples"],
+    ["Coupons", "pn:coupons", "coupons"], ["Auto-delete & protect", "pn:auto", "settings"], ["Broadcast", "pn:broadcast", "broadcast"], ["Settings", "pn:settings", "settings"],
+    ["How to use", "pn:guide", null],
+  ].filter((it) => canView(it[2]));
+  const rows = [];
+  for (let n = 0; n < items.length; n += 2) rows.push(items.slice(n, n + 2).map((it) => b(it[0], it[1])));
+  return { text: `${smallcaps("◈ admin panel")}\nChoose a section.`, kb: rows };
 }
 
 function panelRight(data) {
   if (data.startsWith("pn:")) {
     const pg = data.slice(3);
-    if (/^(plans|sale|confdel:|sudo)/.test(pg)) return "owner";
+    if (/^(plans|sale|confdel:|sudo|log)/.test(pg)) return "owner";
     return ({ users: "stats", paid: "paid", fsub: "fsub", samples: "samples", coupons: "coupons", auto: "settings", broadcast: "broadcast", settings: "settings" })[pg] || null;
   }
   const act = data.slice(3);
@@ -466,6 +621,7 @@ async function handlePanel(env, cq) {
   const sudoRec = isOwn ? null : await getSudo(env, id);
   if ((!isOwn && !sudoRec) || !cq.message) return;
   const chat = cq.message.chat.id, mid = cq.message.message_id;
+  const L = (t) => logAct(env, cq.from, t);
   let page = "main";
   const need = panelRight(cq.data);
   if (need === "owner" && !isOwn) return tg(env, "sendMessage", { chat_id: chat, text: "Only the owner can do this." });
@@ -487,21 +643,22 @@ async function handlePanel(env, cq) {
     else if (act === "perks") return ask({ act: "perks" }, `Send the new "Why go premium" lines, one per line (max 6).\n\nNow:\n${cfg.perks.join("\n") || "(none)"}\n\nSend cancel to stop. This waits 5 minutes.`);
     else if (act === "footer") return ask({ act: "footer" }, `Send the new last line of the plans message.\n\nNow: ${cfg.footer}\n\nSend cancel to stop. This waits 5 minutes.`);
     else if (act === "sale_custom") return ask({ act: "sale" }, "Send the sale like this:\ndiscount time\n\nExamples: 20 24h, 30 3 days, 15 90 minutes\n\nSend cancel to stop. This waits 5 minutes.");
-    else if (act === "sale_off") { cfg.sale = null; await putCfg(env, cfg); page = "sale"; }
+    else if (act === "sale_off") { cfg.sale = null; await putCfg(env, cfg); await L("Stopped the sale (panel)"); page = "sale"; }
     else if (act.startsWith("sale_")) {
       const parts = act.split("_");
       const d = parseDuration([parts[2] || ""]);
       const pct = Number(parts[1]);
-      if (d && pct >= 1 && pct <= 90) { cfg.sale = { pct, until: Date.now() + d.ms }; await putCfg(env, cfg); }
+      if (d && pct >= 1 && pct <= 90) { cfg.sale = { pct, until: Date.now() + d.ms }; await putCfg(env, cfg); await L(`Started a ${pct}% sale for ${d.label} (panel)`); }
       page = "sale";
     }
-    else if (act.startsWith("pdy:")) { cfg.plans = cfg.plans.filter((x) => x.id !== act.slice(4)); await putCfg(env, cfg); page = "plans"; }
+    else if (act.startsWith("pdy:")) { const gone = cfg.plans.find((x) => x.id === act.slice(4)); cfg.plans = cfg.plans.filter((x) => x.id !== act.slice(4)); await putCfg(env, cfg); await L(`Deleted plan: ${gone ? gone.label + " (₹" + gone.inr + ")" : act.slice(4)}`); page = "plans"; }
     else if (act.startsWith("pb:")) {
       const pid = act.slice(3);
       const was = cfg.plans.find((x) => x.id === pid);
       const wasOn = !!(was && was.featured);
       cfg.plans.forEach((x) => { x.featured = false; });
       if (was && !wasOn) was.featured = true;
+      await L(`${was && !wasOn ? "Set" : "Cleared"} best package: ${was ? was.label : pid}`);
       await putCfg(env, cfg); page = "plans";
     }
     else if (act === "sudoadd") return ask({ act: "sudoadd" }, "Send the person's Telegram ID (numbers), or forward any message from that person to me.\n\nSend cancel to stop. This waits 5 minutes.");
@@ -512,22 +669,23 @@ async function handlePanel(env, cq) {
         sd.rights = sd.rights.filter((x) => x !== right);
         if (val === "1") sd.rights.push(right);
         await putSudo(env, uid, sd);
+        await L(`Sudo ${sudoLabel({ ...sd, id: uid })}: ${RIGHTS.find((r) => r[0] === right)[1]} → ${val === "1" ? "Yes" : "No"}`);
       }
       page = `sudou:${uid}`;
     }
     else if (act.startsWith("sra:")) {
       const [, uid, val] = act.split(":");
       const sd = await getSudo(env, uid);
-      if (sd) { sd.rights = val === "1" ? [...ALL_RIGHTS] : []; await putSudo(env, uid, sd); }
+      if (sd) { sd.rights = val === "1" ? [...ALL_RIGHTS] : []; await putSudo(env, uid, sd); await L(`Sudo ${sudoLabel({ ...sd, id: uid })}: all rights → ${val === "1" ? "Yes" : "No"}`); }
       page = `sudou:${uid}`;
     }
-    else if (act.startsWith("srm:")) { await env.DB.delete(`a:${act.slice(4)}`); page = "sudo"; }
-    else if (act === "fsub_on" || act === "fsub_off") { cfg.forcesub = act === "fsub_on"; await putCfg(env, cfg); page = "fsub"; }
-    else if (act.startsWith("ad_")) { cfg.autodel = Number(act.slice(3)) || 0; await putCfg(env, cfg); page = "auto"; }
-    else if (act === "prot_on" || act === "prot_off") { cfg.protect = act === "prot_on"; await putCfg(env, cfg); page = "auto"; }
-    else if (act === "free_on" || act === "free_off") { cfg.free = act === "free_on"; await putCfg(env, cfg); page = "settings"; }
-    else if (act === "lim_up" || act === "lim_down") { cfg.freelimit = Math.max(0, Math.min(100, cfg.freelimit + (act === "lim_up" ? 1 : -1))); await putCfg(env, cfg); page = "settings"; }
-    else if (act === "clear_prev") { cfg.previews = []; await putCfg(env, cfg); page = "samples"; }
+    else if (act.startsWith("srm:")) { await env.DB.delete(`a:${act.slice(4)}`); await L(`Removed sudo user ${act.slice(4)}`); page = "sudo"; }
+    else if (act === "fsub_on" || act === "fsub_off") { cfg.forcesub = act === "fsub_on"; await putCfg(env, cfg); await L(`Force subscribe turned ${cfg.forcesub ? "on" : "off"} (panel)`); page = "fsub"; }
+    else if (act.startsWith("ad_")) { cfg.autodel = Number(act.slice(3)) || 0; await putCfg(env, cfg); await L(`Auto delete set to ${cfg.autodel ? cfg.autodel + " minute(s)" : "off"} (panel)`); page = "auto"; }
+    else if (act === "prot_on" || act === "prot_off") { cfg.protect = act === "prot_on"; await putCfg(env, cfg); await L(`Protect content turned ${cfg.protect ? "on" : "off"} (panel)`); page = "auto"; }
+    else if (act === "free_on" || act === "free_off") { cfg.free = act === "free_on"; await putCfg(env, cfg); await L(`Free users turned ${cfg.free ? "on" : "off"} (panel)`); page = "settings"; }
+    else if (act === "lim_up" || act === "lim_down") { cfg.freelimit = Math.max(0, Math.min(100, cfg.freelimit + (act === "lim_up" ? 1 : -1))); await putCfg(env, cfg); await L(`Free limit set to ${cfg.freelimit} links per day (panel)`); page = "settings"; }
+    else if (act === "clear_prev") { cfg.previews = []; await putCfg(env, cfg); await L("Removed all free samples (panel)"); page = "samples"; }
     else if (act === "show_prev") {
       if (!cfg.previews.length) return tg(env, "sendMessage", { chat_id: chat, text: "No samples saved." });
       return sendPreview(env, chat, cfg);
@@ -537,7 +695,7 @@ async function handlePanel(env, cq) {
       return tg(env, "sendMessage", { chat_id: chat, text: rows.length ? rows.join("\n") : "No paid users right now." });
     }
   }
-  const v = await panelView(env, page);
+  const v = await panelView(env, page, { owner: isOwn, rights: sudoRec ? sudoRec.rights : [] });
   await tg(env, "editMessageText", { chat_id: chat, message_id: mid, text: v.text, reply_markup: { inline_keyboard: v.kb } });
 }
 
@@ -582,7 +740,7 @@ async function saveMsg(env, id, m, say) {
   return say(await makeLink(env, r.result.message_id, r.result.message_id));
 }
 
-async function handlePending(env, id, pend, text, say, fwd, hiddenFwd) {
+async function handlePending(env, id, pend, text, say, fwd, hiddenFwd, actor) {
   const retry = async (m) => {
     await env.DB.put(`pend:${id}`, JSON.stringify(pend), { expirationTtl: 300 });
     return say(m);
@@ -591,6 +749,7 @@ async function handlePending(env, id, pend, text, say, fwd, hiddenFwd) {
   const cfg = await getCfg(env);
   const done = async (note) => {
     await putCfg(env, cfg);
+    await logAct(env, actor || { id }, note);
     const v = await panelView(env, pend.act === "sale" ? "sale" : "plans");
     return say(`${note}\n\n${v.text}`, { reply_markup: { inline_keyboard: v.kb } });
   };
@@ -640,6 +799,7 @@ async function handlePending(env, id, pend, text, say, fwd, hiddenFwd) {
     if (uid === String(env.OWNER_ID)) return say("That is you, the owner. You already have every right.");
     const info = fwd ? { name: [fwd.first_name, fwd.last_name].filter(Boolean).join(" "), username: fwd.username || "" } : null;
     const { existed } = await addSudo(env, uid, info);
+    if (!existed) await logAct(env, actor || { id }, `Added sudo user ${uid}`);
     const v = await panelView(env, `sudou:${uid}`);
     return say(`${existed ? "Already a sudo user." : "Sudo user added with only Upload files = Yes."}\n\n${v.text}`, { reply_markup: { inline_keyboard: v.kb } });
   }
@@ -653,6 +813,8 @@ async function handle(env, msg) {
   const sudo = isOwner ? null : await getSudo(env, id);
   const isAdmin = isOwner || !!sudo;
   const can = (r) => (r === "owner" ? isOwner : isOwner || (!!sudo && sudo.rights.includes(r)));
+  const L = (t) => logAct(env, msg.from, t);
+  const viewer = { owner: isOwner, rights: sudo ? sudo.rights : [] };
   const text = msg.text || "";
   const [cmdRaw, a, b] = text.split(/\s+/);
   const ALIAS = { "/give_sudo": "/add_admins", "/remove_sudo": "/del_admins", "/sudolist": "/admin_list" };
@@ -795,14 +957,14 @@ async function handle(env, msg) {
     const pend = JSON.parse((await env.DB.get(`pend:${id}`)) || "null");
     if (pend && (pend.act === "sudoadd" || (text && !text.startsWith("/")))) {
       await env.DB.delete(`pend:${id}`);
-      return handlePending(env, id, pend, text, say, fwd, hiddenFwd);
+      return handlePending(env, id, pend, text, say, fwd, hiddenFwd, msg.from);
     }
   }
 
   if (cmd === "/sale") {
     if (!isOwner) return say("Only the owner can do this.");
     const cfg = await getCfg(env);
-    if (a === "off") { cfg.sale = null; await putCfg(env, cfg); return say("Sale stopped. Normal prices are back."); }
+    if (a === "off") { cfg.sale = null; await putCfg(env, cfg); await L("Stopped the sale"); return say("Sale stopped. Normal prices are back."); }
     const pct = Number(String(a || "").replace("%", ""));
     const d = parseDuration(text.split(/\s+/).slice(2));
     if (!(pct >= 1 && pct <= 90) || !d) {
@@ -811,11 +973,16 @@ async function handle(env, msg) {
     }
     cfg.sale = { pct, until: Date.now() + d.ms };
     await putCfg(env, cfg);
+    await L(`Started a ${pct}% sale for ${d.label}`);
     return say(`Sale started: ${pct}% off until ${fmtT(cfg.sale.until)}.`);
   }
 
   if (cmd === "/panel") {
-    const v = await panelView(env, "main");
+    const v = await panelView(env, "main", viewer);
+    return say(v.text, { reply_markup: { inline_keyboard: v.kb } });
+  }
+  if (cmd === "/guide") {
+    const v = await panelView(env, "guide", viewer);
     return say(v.text, { reply_markup: { inline_keyboard: v.kb } });
   }
   if (cmd === "/stats") return say(await statsText(env));
@@ -852,6 +1019,7 @@ async function handle(env, msg) {
       alert_subscribers: await listKeys(env, "nf:"),
       coupons,
     };
+    await L("Downloaded a backup");
     const r = await tgDoc(env, id, `backup-${today()}.json`, JSON.stringify(data, null, 2), "Backup of users, plans and settings.");
     return r.ok ? undefined : say(`Backup failed: ${r.description}`);
   }
@@ -863,6 +1031,7 @@ async function handle(env, msg) {
       const r = await tg(env, "copyMessage", { chat_id: k.name.slice(3), from_chat_id: id, message_id: msg.reply_to_message.message_id });
       if (r.ok) sent++;
     }
+    await L(`Alert sent to ${sent} subscribers`);
     return say(page.list_complete ? `Sent to ${sent} subscribers. Done.`
       : `Sent to ${sent} subscribers. To continue, reply to the same message with:\n/notify_send ${page.cursor}`);
   }
@@ -880,7 +1049,7 @@ async function handle(env, msg) {
       ["settings", "settings", [["/free on|off", "free users on or off"], ["/set_free_limit 3", "free links per day"], ["/auto_del 30", "auto delete timer (0 = off)"], ["/protect on|off", "block forward and save"], ["/set_welcome text", "change the welcome text ({name} = user name)"], ["/set_start_photo", "photo for /start (reply to a photo)"], ["/set_plans_photo", "photo for /plans (reply to a photo)"], ["/set_pay details", "payment details under plans"]]],
       ["owner", "owner only", [["/sale 20 24h", "start a sale (/sale off to stop)"], ["/backup", "download users and plans"], ["/give_sudo ID", "make someone a sudo user"], ["/remove_sudo ID", "remove a sudo user"], ["/sudolist", "list sudo users with names"], ["/payments_clear", "clear payment records"]]],
     ];
-    const lines = [helpHead("panel"), helpRow("/panel", "buttons menu")];
+    const lines = [helpHead("panel"), helpRow("/panel", "buttons menu"), helpRow("/guide", "examples for every command")];
     for (const [right, head, rows] of S) {
       if (!can(right)) continue;
       lines.push(helpHead(head), ...rows.map(([c, d]) => helpRow(c, d)));
@@ -904,8 +1073,8 @@ async function handle(env, msg) {
 
   if (cmd === "/users") return say(`Total users: ${(await listKeys(env, "u:")).length}`);
 
-  if (cmd === "/add_banuser" && a) { await env.DB.put(`ban:${a}`, "1"); return say("User banned."); }
-  if (cmd === "/del_banuser" && a) { await env.DB.delete(`ban:${a}`); return say("User unbanned."); }
+  if (cmd === "/add_banuser" && a) { await env.DB.put(`ban:${a}`, "1"); await L(`Banned user ${a}`); return say("User banned."); }
+  if (cmd === "/del_banuser" && a) { await env.DB.delete(`ban:${a}`); await L(`Unbanned user ${a}`); return say("User unbanned."); }
   if (cmd === "/banuser_list") {
     const l = await listKeys(env, "ban:");
     return say(l.length ? l.join("\n") : "No banned users.");
@@ -924,10 +1093,12 @@ async function handle(env, msg) {
   if (cmd === "/add_admins" && a) {
     if (!/^\d{5,15}$/.test(a)) return say("Usage: /give_sudo USER_ID");
     const { existed } = await addSudo(env, a, null);
+    if (!existed) await L(`Added sudo user ${a}`);
     return say(existed ? `User ${a} is already a sudo user.` : `User ${a} is now a sudo user with only "Upload files". Change rights in /panel → Sudo users.`);
   }
   if (cmd === "/del_admins" && a) {
     await env.DB.delete(`a:${a}`);
+    await L(`Removed sudo user ${a}`);
     return say(`User ${a} removed from the sudo list.`);
   }
 
@@ -935,6 +1106,7 @@ async function handle(env, msg) {
     const cfg = await getCfg(env);
     if (a !== "on" && a !== "off") return say(`Force subscribe is ${cfg.forcesub ? "on" : "off"}.\nUse /forcesub on or /forcesub off`);
     cfg.forcesub = a === "on"; await putCfg(env, cfg);
+    await L(`Force subscribe turned ${a}`);
     return say(`Force subscribe is now ${a}.`);
   }
   if (cmd === "/add_fsub" && a) {
@@ -942,11 +1114,13 @@ async function handle(env, msg) {
     if (cfg.fsub.length >= 4) return say("Maximum 4 channels.");
     if (!cfg.fsub.includes(a)) cfg.fsub.push(a);
     await putCfg(env, cfg);
+    await L(`Added force subscribe channel ${a}`);
     return say("Channel added. The bot must be an admin in that channel.");
   }
   if (cmd === "/del_fsub" && a) {
     const cfg = await getCfg(env);
     cfg.fsub = cfg.fsub.filter((c) => c !== a); await putCfg(env, cfg);
+    await L(`Removed force subscribe channel ${a}`);
     return say("Channel removed.");
   }
   if (cmd === "/fsub_chnl") {
@@ -958,6 +1132,7 @@ async function handle(env, msg) {
     const cfg = await getCfg(env);
     if (a === undefined) return say(`Auto delete: ${cfg.autodel ? cfg.autodel + " minute(s)" : "off"}\nUse /auto_del 30 (0 = off)`);
     cfg.autodel = Math.max(0, Math.min(1440, Number(a) || 0)); await putCfg(env, cfg);
+    await L(`Auto delete set to ${cfg.autodel ? cfg.autodel + " minute(s)" : "off"}`);
     return say(cfg.autodel ? `Files will now be deleted after ${cfg.autodel} minute(s).` : "Auto delete is off.");
   }
 
@@ -966,6 +1141,7 @@ async function handle(env, msg) {
     const cfg = await getCfg(env);
     if (a !== "on" && a !== "off") return say(`Protect content is ${cfg.protect ? "on" : "off"}.\nUse /protect on or /protect off`);
     cfg.protect = a === "on"; await putCfg(env, cfg);
+    await L(`Protect content turned ${cfg.protect ? "on" : "off"}`);
     return say(cfg.protect ? "Protect content is on. Users cannot forward or save files." : "Protect content is off.");
   }
   if (cmd === "/set_welcome") {
@@ -974,6 +1150,7 @@ async function handle(env, msg) {
     const cfg = await getCfg(env);
     cfg.welcome = info.toLowerCase() === "off" ? "" : info;
     await putCfg(env, cfg);
+    await L(cfg.welcome ? "Changed the welcome message" : "Reset the welcome message");
     return say(cfg.welcome ? "Welcome message saved." : "Welcome message reset.");
   }
   if (cmd === "/coupon") {
@@ -982,9 +1159,10 @@ async function handle(env, msg) {
     const uses = Number(text.split(/\s+/)[3]) || null;
     if (!/^[A-Z0-9]{2,20}$/.test(name) || !(pct >= 1 && pct <= 90)) return say("Usage: /coupon NAME PERCENT [uses]\nExample: /coupon DIWALI 20 50");
     await env.DB.put(`cpn:${name}`, JSON.stringify({ pct, left: uses }));
+    await L(`Created coupon ${name} (${pct}% off${uses ? ", " + uses + " uses" : ""})`);
     return say(`Coupon ${name} saved: ${pct}% off, ${uses ? uses + " uses" : "unlimited uses"}.\nUsers apply it with /redeem ${name}`);
   }
-  if (cmd === "/coupon_del" && a) { await env.DB.delete(`cpn:${a.toUpperCase()}`); return say("Coupon removed."); }
+  if (cmd === "/coupon_del" && a) { await env.DB.delete(`cpn:${a.toUpperCase()}`); await L(`Removed coupon ${a.toUpperCase()}`); return say("Coupon removed."); }
   if (cmd === "/coupon_list") {
     const names = (await listKeys(env, "cpn:")).slice(0, 30);
     const rows = [];
@@ -1005,6 +1183,7 @@ async function handle(env, msg) {
       const r = await tg(env, "copyMessage", { chat_id: k.name.slice(2), from_chat_id: id, message_id: msg.reply_to_message.message_id });
       if (r.ok) sent++;
     }
+    await L(`Message sent to ${sent} expired users`);
     return say(page.list_complete ? `Expired users found: ${found}, sent: ${sent}. Done.`
       : `Expired users found: ${found}, sent: ${sent}. To continue, reply to the same message with:\n/broadcast_expired ${page.cursor}`);
   }
@@ -1034,24 +1213,27 @@ async function handle(env, msg) {
     if (!info) return say("Usage: /set_pay <payment details>\nExample: /set_pay UPI: name@bank\nUSDT TRC20: Txxxxxxxx\n\nTo remove: /set_pay off");
     cfg.payinfo = info.toLowerCase() === "off" ? "" : info;
     await putCfg(env, cfg);
+    await L(cfg.payinfo ? "Changed the payment details" : "Removed the payment details");
     return say(cfg.payinfo ? "Payment details saved. They will show under /plans." : "Payment details removed.");
   }
   if (cmd === "/set_start_photo") {
     const cfg = await getCfg(env);
-    if (a === "off") { cfg.startphoto = ""; await putCfg(env, cfg); return say("Welcome photo removed."); }
+    if (a === "off") { cfg.startphoto = ""; await putCfg(env, cfg); await L("Removed the welcome photo"); return say("Welcome photo removed."); }
     const ph = msg.reply_to_message && msg.reply_to_message.photo;
     if (!ph) return say("Reply to a photo, then send /set_start_photo.");
     cfg.startphoto = ph[ph.length - 1].file_id;
     await putCfg(env, cfg);
+    await L("Changed the welcome photo");
     return say("Welcome photo saved. It will show with /start.");
   }
   if (cmd === "/set_plans_photo") {
     const cfg = await getCfg(env);
-    if (a === "off") { cfg.plansphoto = ""; await putCfg(env, cfg); return say("Plans photo removed."); }
+    if (a === "off") { cfg.plansphoto = ""; await putCfg(env, cfg); await L("Removed the plans photo"); return say("Plans photo removed."); }
     const ph = msg.reply_to_message && msg.reply_to_message.photo;
     if (!ph) return say("Reply to a photo, then send /set_plans_photo.");
     cfg.plansphoto = ph[ph.length - 1].file_id;
     await putCfg(env, cfg);
+    await L("Changed the plans photo");
     return say("Plans photo saved. It will show with /plans.");
   }
   if (cmd === "/add_preview") {
@@ -1062,24 +1244,28 @@ async function handle(env, msg) {
     if (!r.ok) return say(`Could not save: ${r.description}`);
     cfg.previews.push(r.result.message_id);
     await putCfg(env, cfg);
+    await L(`Added a free sample (${cfg.previews.length}/5)`);
     return say(`Sample added (${cfg.previews.length}/5).`);
   }
   if (cmd === "/clear_preview") {
     const cfg = await getCfg(env);
     cfg.previews = [];
     await putCfg(env, cfg);
+    await L("Removed all free samples");
     return say("All samples removed.");
   }
   if (cmd === "/free") {
     const cfg = await getCfg(env);
     if (a !== "on" && a !== "off") return say(`Free users are ${cfg.free ? "on" : "off"}.\nUse /free on or /free off`);
     cfg.free = a === "on"; await putCfg(env, cfg);
+    await L(`Free users turned ${a}`);
     return say(`Free users are now ${a}.`);
   }
   if (cmd === "/set_free_limit") {
     const cfg = await getCfg(env);
     if (!a) return say(`Free limit is ${cfg.freelimit} links per day.\nUse /set_free_limit 5`);
     cfg.freelimit = Math.max(0, Math.min(100, Number(a) || 0)); await putCfg(env, cfg);
+    await L(`Free limit set to ${cfg.freelimit} links per day`);
     return say(`Free limit is now ${cfg.freelimit} links per day.`);
   }
   if (cmd === "/addpaid" && a) {
@@ -1093,10 +1279,12 @@ async function handle(env, msg) {
     await tg(env, "sendMessage", { chat_id: a, text: `Your paid plan is now active until ${fmtT(exp)}.` });
     const cp = JSON.parse((await env.DB.get(`cp:${a}`)) || "null");
     if (cp) await env.DB.delete(`cp:${a}`);
+    await L(`Gave paid plan to ${a} for ${d.label}`);
     return say(`User ${a} now has a paid plan for ${d.label} (until ${fmtT(exp)}).` + (cp ? `\nThey had used coupon ${cp.name} (${cp.pct}% off).` : ""));
   }
   if (cmd === "/removepaid" && a) {
     await env.DB.delete(`p:${a}`);
+    await L(`Removed paid plan of ${a}`);
     return say("Paid plan removed.");
   }
   if (cmd === "/listpaid") {
@@ -1123,6 +1311,7 @@ async function handle(env, msg) {
     if (!isOwner) return say("Only the owner can do this.");
     const keys = await listKeys(env, "pay:");
     for (const k of keys) await env.DB.delete(`pay:${k}`);
+    await L(`Cleared ${keys.length} payment record(s)`);
     return say(`${keys.length} record(s) cleared.`);
   }
 
@@ -1136,6 +1325,7 @@ async function handle(env, msg) {
       });
       if (r.ok) sent++;
     }
+    await L(`Broadcast sent to ${sent} users`);
     return say(page.list_complete ? `Sent to ${sent} users. Done.`
       : `Sent to ${sent} users. To continue, reply to the same message with:\n/broadcast ${page.cursor}`);
   }
@@ -1174,6 +1364,7 @@ export default {
           { command: "preview", description: smallcaps("See a free sample") },
           { command: "myplan", description: smallcaps("See your plan") },
           { command: "panel", description: smallcaps("Admin buttons menu") },
+          { command: "guide", description: smallcaps("How to use, with examples") },
           { command: "sale", description: smallcaps("Start or stop a sale") },
           { command: "stats", description: smallcaps("Users and plan stats") },
           { command: "info", description: smallcaps("Details of one user") },
