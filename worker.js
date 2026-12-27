@@ -10,12 +10,13 @@ const SC = { a:"ᴀ",b:"ʙ",c:"ᴄ",d:"ᴅ",e:"ᴇ",f:"ꜰ",g:"ɢ",h:"ʜ",i:"ɪ"
 const smallcaps = (t) => t.toLowerCase().replace(/[a-z]/g, (c) => SC[c]);
 
 
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const tg = async (env, method, body) => {
   const call = async (b) => {
     const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(b || {}),
+      body: JSON.stringify(b || {}, (k, v) => (typeof v === "string" ? v.replace(LONE_SURROGATE, "") : v)),
     });
     return r.json();
   };
@@ -773,7 +774,7 @@ async function usersPage(env, pg) {
         if (w.username) await env.DB.put(`un:${w.username.toLowerCase()}`, uid);
       }
     }
-    const name = ((pf && pf.n) || "Unknown").slice(0, 18).trim();
+    const name = Array.from((pf && pf.n) || "Unknown").slice(0, 18).join("").trim();
     const label = `👤 ${name} • ${pf && pf.u ? "@" + pf.u : "no username"} • ${uid}`;
     kb.push([pf && pf.u ? { text: label, url: `https://t.me/${pf.u}` } : { text: label, callback_data: `pa:uopen:${uid}` }]);
   }
