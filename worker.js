@@ -11,12 +11,21 @@ const smallcaps = (t) => t.toLowerCase().replace(/[a-z]/g, (c) => SC[c]);
 
 
 const tg = async (env, method, body) => {
-  const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body || {}),
-  });
-  return r.json();
+  const call = async (b) => {
+    const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(b || {}),
+    });
+    return r.json();
+  };
+  let res = await call(body);
+  // If Telegram refuses a profile or link button, resend the message without the link buttons.
+  if (!res.ok && body && body.reply_markup && body.reply_markup.inline_keyboard && /BUTTON_USER|BUTTON_URL/.test(res.description || "")) {
+    const kb = body.reply_markup.inline_keyboard.map((row) => row.filter((x) => !x.url)).filter((row) => row.length);
+    res = await call({ ...body, reply_markup: { inline_keyboard: kb } });
+  }
+  return res;
 };
 
 const tgDoc = async (env, chatId, filename, content, caption, mime = "application/json") => {
@@ -630,7 +639,7 @@ const plansText = (cfg, pct, banner) => {
 
 const plansKb = (env, cfg) => ({
   reply_markup: { inline_keyboard: [
-    [{ text: `🛒 ${smallcaps("Buy now")}`, url: `tg://user?id=${env.OWNER_ID}` }, { text: `🎁 ${smallcaps("Sample")}`, callback_data: "preview" }],
+    [{ text: `🛒 ${smallcaps("Buy now")}`, url: ownerHref(env) }, { text: `🎁 ${smallcaps("Sample")}`, callback_data: "preview" }],
     ...(cfg && cfg.trial && cfg.trial.on ? [[{ text: `🆓 ${smallcaps("Free trial")}`, callback_data: "trial" }]] : []),
   ] },
 });
@@ -663,7 +672,7 @@ const startKb = (env) => ({
   reply_markup: { inline_keyboard: [
     [{ text: `💎 ${smallcaps("Premium plans & prices")}`, callback_data: "plans" }],
     [{ text: `🎁 ${smallcaps("Free sample")}`, callback_data: "preview" }, { text: `👤 ${smallcaps("My plan")}`, callback_data: "myplan" }],
-    [{ text: `📞 ${smallcaps("Contact owner")}`, url: `tg://user?id=${env.OWNER_ID}` }],
+    [{ text: `📞 ${smallcaps("Contact owner")}`, url: ownerHref(env) }],
   ] },
 });
 
@@ -709,6 +718,20 @@ async function sendWelcome(env, id, name, cfg, isAdmin) {
   return tg(env, "sendMessage", { chat_id: id, text, ...extra });
 }
 
+let OWNER_URL_CACHE = null;
+async function ownerUrl(env) {
+  if (OWNER_URL_CACHE) return OWNER_URL_CACHE;
+  let un = await env.DB.get("ownerun");
+  if (un === null) {
+    const r = await tg(env, "getChat", { chat_id: env.OWNER_ID });
+    un = r.ok && r.result && r.result.username ? r.result.username : "-";
+    await env.DB.put("ownerun", un);
+  }
+  OWNER_URL_CACHE = un !== "-" ? `https://t.me/${un}` : `tg://user?id=${env.OWNER_ID}`;
+  return OWNER_URL_CACHE;
+}
+const ownerHref = (env) => OWNER_URL_CACHE || `tg://user?id=${env.OWNER_ID}`;
+
 const EMO = {
   "Back": "🔙", "Refresh": "🔄", "Prev": "⬅️", "Newer": "⬅️", "Find user": "🔍", "Users list": "👥", "Export users CSV": "📤",
   "List paid users": "📋", "Expiring soon": "⏳", "Remind them": "🔔", "Turn on": "🟢", "Turn off": "🔴",
@@ -751,7 +774,8 @@ async function usersPage(env, pg) {
       }
     }
     const name = ((pf && pf.n) || "Unknown").slice(0, 18).trim();
-    kb.push([{ text: `👤 ${name} • ${pf && pf.u ? "@" + pf.u : "no username"} • ${uid}`, url: pf && pf.u ? `https://t.me/${pf.u}` : `tg://user?id=${uid}` }]);
+    const label = `👤 ${name} • ${pf && pf.u ? "@" + pf.u : "no username"} • ${uid}`;
+    kb.push([pf && pf.u ? { text: label, url: `https://t.me/${pf.u}` } : { text: label, callback_data: `pa:uopen:${uid}` }]);
   }
   const nav = [];
   if (pg > 0) nav.push(btn("Prev", `pn:ulist:${pg - 1}`));
@@ -925,6 +949,7 @@ function panelRight(data) {
   const act = data.slice(3);
   if (/^(pe:|pdy:|pb:|padd|perks|footer|sale_|sudo|sr:|sra:|srm:|maint_|export)/.test(act)) return "owner";
   if (act.startsWith("fsub_")) return "fsub";
+  if (act.startsWith("uopen:")) return "stats";
   if (/^(ad_|prot_|free_|lim_|trial_)/.test(act)) return "settings";
   if (act === "expiring" || act === "expremind") return "paid";
   if (act === "schlist") return "broadcast";
@@ -1000,6 +1025,12 @@ async function handlePanel(env, cq) {
       return;
     }
     else if (act === "findask") return ask({ act: "find" }, "Send the user's ID or @username.\n\nExamples: 5551234567 or @rahul_x\n\nSend cancel to stop. This waits 5 minutes.");
+    else if (act.startsWith("uopen:")) {
+      const uid = act.slice(6);
+      const pf = JSON.parse((await env.DB.get(`pf:${uid}`)) || "null");
+      const nm = (pf && pf.n) || "User";
+      return tg(env, "sendMessage", { chat_id: chat, parse_mode: "HTML", text: `👤 <a href="tg://user?id=${uid}">${esc(nm)}</a>\nID: <code>${uid}</code>${pf && pf.u ? "\n@" + esc(pf.u) : ""}\n\nTap the name to open the profile.` });
+    }
     else if (act === "sudoadd") return ask({ act: "sudoadd" }, "Send the person's Telegram ID (numbers), or forward any message from that person to me.\n\nSend cancel to stop. This waits 5 minutes.");
     else if (act.startsWith("sr:")) {
       const [, uid, right, val] = act.split(":");
@@ -1041,6 +1072,7 @@ async function handlePanel(env, cq) {
 async function handleCb(env, cq) {
   const id = cq.from.id;
   await tg(env, "answerCallbackQuery", { callback_query_id: cq.id });
+  await ownerUrl(env);
   if (await env.DB.get(`ban:${id}`)) return;
   const mt = await env.DB.get("maint");
   if (mt && String(id) !== String(env.OWNER_ID) && !(await env.DB.get(`a:${id}`))) return tg(env, "sendMessage", { chat_id: id, text: mt });
@@ -1164,7 +1196,8 @@ async function handle(env, msg) {
   const cmd0 = (cmdRaw || "").split("@")[0].toLowerCase();
   const cmd = ALIAS[cmd0] || cmd0;
   const say = (t, extra) => tg(env, "sendMessage", { chat_id: id, text: t, ...extra });
-  const ownerBtn = { reply_markup: { inline_keyboard: [[{ text: `📞 ${smallcaps("Contact owner")}`, url: `tg://user?id=${env.OWNER_ID}` }]] } };
+  await ownerUrl(env);
+  const ownerBtn = { reply_markup: { inline_keyboard: [[{ text: `📞 ${smallcaps("Contact owner")}`, url: ownerHref(env) }]] } };
 
   if (cmd === "/id") return say(`Your ID: ${id}`);
   if (await env.DB.get(`ban:${id}`)) return;
@@ -1521,7 +1554,9 @@ async function handle(env, msg) {
 
   if (cmd === "/users") {
     const v = await usersPage(env, 0);
-    return say(v.text, { reply_markup: { inline_keyboard: v.kb } });
+    const r = await say(v.text, { reply_markup: { inline_keyboard: v.kb } });
+    if (r && !r.ok) await say(`Could not show the list: ${r.description}`);
+    return;
   }
 
   if (cmd === "/add_banuser" && a) { await env.DB.put(`ban:${a}`, "1"); await L(`Banned user ${a}`); return say("User banned."); }
@@ -1882,6 +1917,12 @@ export default {
         if (update.callback_query) await handleCb(env, update.callback_query);
       } catch (e) {
         console.log(e.message);
+        const fromId = update.message ? update.message.from.id : update.callback_query ? update.callback_query.from.id : null;
+        if (fromId && String(fromId) === String(env.OWNER_ID)) {
+          await tg(env, "sendMessage", { chat_id: env.OWNER_ID, text: `Something went wrong: ${String(e.message).slice(0, 300)}` });
+        } else if (fromId) {
+          await tg(env, "sendMessage", { chat_id: fromId, text: "Something went wrong. Please try again in a moment." });
+        }
       }
     }
     return new Response("OK");
