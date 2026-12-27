@@ -762,8 +762,12 @@ async function usersPage(env, pg) {
   pg = Math.min(Math.max(0, pg), pages - 1);
   const fresh = Number((await env.DB.get(`ns:${today()}`)) || 0);
   const kb = [];
+  const lines = [];
   let fetched = 0;
+  const cut = (t, k) => Array.from(String(t)).slice(0, k).join("").trim();
+  let n = pg * per;
   for (const uid of ids.slice(pg * per, pg * per + per)) {
+    n++;
     let pf = JSON.parse((await env.DB.get(`pf:${uid}`)) || "null");
     if (!pf && fetched < 6) {
       fetched++;
@@ -774,8 +778,10 @@ async function usersPage(env, pg) {
         if (w.username) await env.DB.put(`un:${w.username.toLowerCase()}`, uid);
       }
     }
-    const name = Array.from((pf && pf.n) || "Unknown").slice(0, 18).join("").trim();
-    const label = `👤 ${name} • ${pf && pf.u ? "@" + pf.u : "no username"} • ${uid}`;
+    const full = cut((pf && pf.n) || "Unknown", 30);
+    const un = pf && pf.u ? "@" + pf.u : "no username";
+    lines.push(`${n}. ${esc(full)} • ${esc(un)} • <code>${uid}</code>`);
+    const label = `👤 ${n}. ${cut(full, 14)} • ${un}`;
     kb.push([pf && pf.u ? { text: label, url: `https://t.me/${pf.u}` } : { text: label, callback_data: `pa:uopen:${uid}` }]);
   }
   const nav = [];
@@ -784,7 +790,8 @@ async function usersPage(env, pg) {
   if (nav.length) kb.push(nav);
   kb.push([btn("Refresh", `pn:ulist:${pg}`), btn("Back", "pn:main")]);
   return {
-    text: `👥 ${smallcaps("users started the bot")}: ${ids.length}\n🆕 ${smallcaps("new today")}: ${fresh}\n📄 ${smallcaps("page")} ${pg + 1} ${smallcaps("of")} ${pages}\n\nTap a name to open that profile.`,
+    html: true,
+    text: `👥 ${smallcaps("users started the bot")}: ${ids.length}\n🆕 ${smallcaps("new today")}: ${fresh} • 📄 ${smallcaps("page")} ${pg + 1} ${smallcaps("of")} ${pages}\n\n${lines.join("\n")}\n\nTap a button to open that profile.`,
     kb,
   };
 }
@@ -1067,7 +1074,7 @@ async function handlePanel(env, cq) {
     }
   }
   const v = await panelView(env, page, { owner: isOwn, rights: sudoRec ? sudoRec.rights : [] });
-  await tg(env, "editMessageText", { chat_id: chat, message_id: mid, text: v.text, reply_markup: { inline_keyboard: v.kb } });
+  await tg(env, "editMessageText", { chat_id: chat, message_id: mid, text: v.text, reply_markup: { inline_keyboard: v.kb }, ...(v.html ? { parse_mode: "HTML" } : {}) });
 }
 
 async function handleCb(env, cq) {
@@ -1555,7 +1562,7 @@ async function handle(env, msg) {
 
   if (cmd === "/users") {
     const v = await usersPage(env, 0);
-    const r = await say(v.text, { reply_markup: { inline_keyboard: v.kb } });
+    const r = await say(v.text, { reply_markup: { inline_keyboard: v.kb }, ...(v.html ? { parse_mode: "HTML" } : {}) });
     if (r && !r.ok) await say(`Could not show the list: ${r.description}`);
     return;
   }
