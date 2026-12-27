@@ -231,7 +231,7 @@ const GUIDE = [
   ]],
   ["stats", "stats", "Stats and user info", [
     "/stats - totals: users, paid users, plans ending soon",
-    "/users - total users",
+    "/users - everyone who started the bot, 10 per page. Tap a name to open that profile.",
     "/info 5551234567 - everything about one user",
     "/top_links - the most opened links",
     "/clicks https://t.me/YourBot?start=... - how many times one link was opened",
@@ -379,12 +379,12 @@ const human = (ms) => {
 
 async function rememberUser(env, from) {
   const name = [from.first_name, from.last_name].filter(Boolean).join(" ");
-  const un = (from.username || "").toLowerCase();
+  const un = from.username || "";
   const sig = JSON.stringify({ n: name, u: un });
   const cur = await env.DB.get(`pf:${from.id}`);
   if (cur === sig) return;
   await env.DB.put(`pf:${from.id}`, sig);
-  if (un) await env.DB.put(`un:${un}`, String(from.id));
+  if (un) await env.DB.put(`un:${un.toLowerCase()}`, String(from.id));
 }
 
 async function giveTrial(env, id, cfg) {
@@ -630,8 +630,8 @@ const plansText = (cfg, pct, banner) => {
 
 const plansKb = (env, cfg) => ({
   reply_markup: { inline_keyboard: [
-    [{ text: smallcaps("Buy now"), url: `tg://user?id=${env.OWNER_ID}` }, { text: smallcaps("Sample"), callback_data: "preview" }],
-    ...(cfg && cfg.trial && cfg.trial.on ? [[{ text: smallcaps("Free trial"), callback_data: "trial" }]] : []),
+    [{ text: `🛒 ${smallcaps("Buy now")}`, url: `tg://user?id=${env.OWNER_ID}` }, { text: `🎁 ${smallcaps("Sample")}`, callback_data: "preview" }],
+    ...(cfg && cfg.trial && cfg.trial.on ? [[{ text: `🆓 ${smallcaps("Free trial")}`, callback_data: "trial" }]] : []),
   ] },
 });
 
@@ -661,9 +661,9 @@ const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 
 const startKb = (env) => ({
   reply_markup: { inline_keyboard: [
-    [{ text: smallcaps("Premium plans & prices"), callback_data: "plans" }],
-    [{ text: smallcaps("Free sample"), callback_data: "preview" }, { text: smallcaps("My plan"), callback_data: "myplan" }],
-    [{ text: smallcaps("Contact owner"), url: `tg://user?id=${env.OWNER_ID}` }],
+    [{ text: `💎 ${smallcaps("Premium plans & prices")}`, callback_data: "plans" }],
+    [{ text: `🎁 ${smallcaps("Free sample")}`, callback_data: "preview" }, { text: `👤 ${smallcaps("My plan")}`, callback_data: "myplan" }],
+    [{ text: `📞 ${smallcaps("Contact owner")}`, url: `tg://user?id=${env.OWNER_ID}` }],
   ] },
 });
 
@@ -709,9 +709,64 @@ async function sendWelcome(env, id, name, cfg, isAdmin) {
   return tg(env, "sendMessage", { chat_id: id, text, ...extra });
 }
 
+const EMO = {
+  "Back": "🔙", "Refresh": "🔄", "Prev": "⬅️", "Newer": "⬅️", "Find user": "🔍", "Users list": "👥", "Export users CSV": "📤",
+  "List paid users": "📋", "Expiring soon": "⏳", "Remind them": "🔔", "Turn on": "🟢", "Turn off": "🔴",
+  "Show samples": "👀", "Clear samples": "🗑", "Delete: off": "⏱", "10 min": "⏱", "30 min": "⏱", "60 min": "⏱",
+  "Protect on": "🔒", "Protect off": "🔓", "Free on": "🟢", "Free off": "🔴", "Limit -1": "➖", "Limit +1": "➕",
+  "Trial on": "🟢", "Trial off": "🔴", "Maintenance on": "🚧", "Maintenance off": "✅",
+  "Edit": "✏️", "Delete": "🗑", "Best": "⭐", "Add plan": "➕", "Edit perks": "✏️", "Edit footer": "✏️",
+  "Yes, delete": "✅", "Cancel": "❌", "Custom": "🛠", "Stop sale": "🛑", "Add sudo": "➕",
+  "All yes": "🟢", "All no": "🔴", "Remove sudo": "🗑", "Scheduled messages": "🗓",
+  "Plans": "💎", "Sale": "🔥", "Sudo users": "👮", "Activity log": "🧾", "Users & stats": "📊", "Paid plans": "💳",
+  "Force subscribe": "📢", "Samples": "🎁", "Coupons": "🏷", "Auto-delete & protect": "⏱", "Broadcast": "📣",
+  "Settings": "⚙️", "How to use": "📖",
+};
+const EMO_AFTER = { Next: "➡️", Older: "➡️" };
+const emo = (t) => EMO[t] || EMO[String(t).split(" ")[0]] || (/%/.test(t) ? "🔥" : "");
+const btn = (t, d) => ({
+  text: EMO_AFTER[t] ? `${smallcaps(t)} ${EMO_AFTER[t]}` : `${emo(t) ? emo(t) + " " : ""}${smallcaps(t)}`,
+  callback_data: d,
+});
+const RIGHT_EMO = { upload: "📤", broadcast: "📣", ban: "🚫", paid: "💳", stats: "📊", coupons: "🏷", fsub: "📢", samples: "🎁", settings: "⚙️" };
+const GUIDE_EMO = { basics: "📌", upload: "📤", paid: "💳", stats: "📊", coupons: "🏷", fsub: "📢", samples: "🎁", broadcast: "📣", ban: "🚫", settings: "⚙️", trial: "🆓", expiring: "⏳", gift: "🎁", find: "🔍", schedule: "🗓", owner: "👑", export: "📤", maintenance: "🚧", feedback: "💬" };
+
+async function usersPage(env, pg) {
+  const ids = await listKeys(env, "u:");
+  const per = 10;
+  const pages = Math.max(1, Math.ceil(ids.length / per));
+  pg = Math.min(Math.max(0, pg), pages - 1);
+  const fresh = Number((await env.DB.get(`ns:${today()}`)) || 0);
+  const kb = [];
+  let fetched = 0;
+  for (const uid of ids.slice(pg * per, pg * per + per)) {
+    let pf = JSON.parse((await env.DB.get(`pf:${uid}`)) || "null");
+    if (!pf && fetched < 6) {
+      fetched++;
+      const w = await whoIs(env, uid);
+      if (w.name || w.username) {
+        pf = { n: w.name, u: w.username };
+        await env.DB.put(`pf:${uid}`, JSON.stringify(pf));
+        if (w.username) await env.DB.put(`un:${w.username.toLowerCase()}`, uid);
+      }
+    }
+    const name = ((pf && pf.n) || "Unknown").slice(0, 18).trim();
+    kb.push([{ text: `👤 ${name} • ${pf && pf.u ? "@" + pf.u : "no username"} • ${uid}`, url: pf && pf.u ? `https://t.me/${pf.u}` : `tg://user?id=${uid}` }]);
+  }
+  const nav = [];
+  if (pg > 0) nav.push(btn("Prev", `pn:ulist:${pg - 1}`));
+  if (pg < pages - 1) nav.push(btn("Next", `pn:ulist:${pg + 1}`));
+  if (nav.length) kb.push(nav);
+  kb.push([btn("Refresh", `pn:ulist:${pg}`), btn("Back", "pn:main")]);
+  return {
+    text: `👥 ${smallcaps("users started the bot")}: ${ids.length}\n🆕 ${smallcaps("new today")}: ${fresh}\n📄 ${smallcaps("page")} ${pg + 1} ${smallcaps("of")} ${pages}\n\nTap a name to open that profile.`,
+    kb,
+  };
+}
+
 async function panelView(env, page, viewer = { owner: true, rights: ALL_RIGHTS }) {
   const cfg = await getCfg(env);
-  const b = (t, d) => ({ text: smallcaps(t), callback_data: d });
+  const b = btn;
   const back = [b("Back", "pn:main")];
   const onoff = (v) => (v ? "ON" : "OFF");
   const bn = (t, d) => ({ text: t, callback_data: d });
@@ -733,7 +788,7 @@ async function panelView(env, page, viewer = { owner: true, rights: ALL_RIGHTS }
   if (page === "guide") {
     const open = GUIDE.filter(([, r]) => canView(r));
     const kb = [];
-    for (let i = 0; i < open.length; i += 2) kb.push(open.slice(i, i + 2).map(([k, , t]) => bn(t, `pn:g:${k}`)));
+    for (let i = 0; i < open.length; i += 2) kb.push(open.slice(i, i + 2).map(([k, , t]) => bn(`${GUIDE_EMO[k] || "📘"} ${smallcaps(t)}`, `pn:g:${k}`)));
     kb.push(back);
     return { text: `${smallcaps("◈ how to use")}\nTap a topic to see step by step examples.`, kb };
   }
@@ -744,7 +799,7 @@ async function panelView(env, page, viewer = { owner: true, rights: ALL_RIGHTS }
   }
   if (page === "sudo") {
     const list = await listSudo(env);
-    const kb = list.map((x) => [bn(`${sudoLabel(x)} • ${x.n}/${ALL_RIGHTS.length}`, `pn:sudou:${x.id}`)]);
+    const kb = list.map((x) => [bn(`👮 ${sudoLabel(x)} • ${x.n}/${ALL_RIGHTS.length}`, `pn:sudou:${x.id}`)]);
     kb.push([b("Add sudo", "pa:sudoadd"), ...back]);
     return { text: `${smallcaps("◈ sudo users")} (${list.length})\nTap a person to see or change their rights.${list.length ? "" : "\n\nNo sudo users yet."}`, kb };
   }
@@ -758,13 +813,14 @@ async function panelView(env, page, viewer = { owner: true, rights: ALL_RIGHTS }
     }
     const kb = RIGHTS.map(([key, label]) => {
       const on = sd.rights.includes(key);
-      return [bn(`${on ? "✅ " : ""}${label}: Yes`, `pa:sr:${uid}:${key}:1`), bn(`${on ? "" : "❌ "}No`, `pa:sr:${uid}:${key}:0`)];
+      return [bn(`${on ? "✅ " : ""}${RIGHT_EMO[key] || ""} ${smallcaps(label)}: ${smallcaps("Yes")}`, `pa:sr:${uid}:${key}:1`), bn(`${on ? "" : "❌ "}${smallcaps("No")}`, `pa:sr:${uid}:${key}:0`)];
     });
     kb.push([b("All yes", `pa:sra:${uid}:1`), b("All no", `pa:sra:${uid}:0`)], [b("Remove sudo", `pa:srm:${uid}`), b("Back", "pn:sudo")]);
     return { text: `${smallcaps("◈ rights")}: ${sudoLabel({ ...sd, id: uid })}\nID: ${uid}\nRights on: ${sd.rights.length} of ${ALL_RIGHTS.length}`, kb };
   }
+  if (page.startsWith("ulist:")) return usersPage(env, Number(page.slice(6)) || 0);
   if (page === "users") {
-    const kb = [[b("Refresh", "pn:users"), b("Find user", "pa:findask")]];
+    const kb = [[b("Refresh", "pn:users"), b("Find user", "pa:findask")], [b("Users list", "pn:ulist:0")]];
     if (viewer.owner) kb.push([b("Export users CSV", "pa:export")]);
     kb.push(back);
     return { text: await statsText(env), kb };
@@ -863,6 +919,7 @@ function panelRight(data) {
   if (data.startsWith("pn:")) {
     const pg = data.slice(3);
     if (/^(plans|sale|confdel:|sudo|log)/.test(pg)) return "owner";
+    if (pg.startsWith("ulist")) return "stats";
     return ({ users: "stats", paid: "paid", fsub: "fsub", samples: "samples", coupons: "coupons", auto: "settings", broadcast: "broadcast", settings: "settings" })[pg] || null;
   }
   const act = data.slice(3);
@@ -1107,7 +1164,7 @@ async function handle(env, msg) {
   const cmd0 = (cmdRaw || "").split("@")[0].toLowerCase();
   const cmd = ALIAS[cmd0] || cmd0;
   const say = (t, extra) => tg(env, "sendMessage", { chat_id: id, text: t, ...extra });
-  const ownerBtn = { reply_markup: { inline_keyboard: [[{ text: "Contact owner", url: `tg://user?id=${env.OWNER_ID}` }]] } };
+  const ownerBtn = { reply_markup: { inline_keyboard: [[{ text: `📞 ${smallcaps("Contact owner")}`, url: `tg://user?id=${env.OWNER_ID}` }]] } };
 
   if (cmd === "/id") return say(`Your ID: ${id}`);
   if (await env.DB.get(`ban:${id}`)) return;
@@ -1131,8 +1188,8 @@ async function handle(env, msg) {
       const missing = await notJoined(env, cfg, id);
       if (missing.length) {
         const me = await tg(env, "getMe");
-        const rows = missing.map((ch) => [{ text: `Join ${ch}`, url: `https://t.me/${String(ch).replace("@", "")}` }]);
-        rows.push([{ text: "I have joined", url: `https://t.me/${me.result.username}?start=${a}` }]);
+        const rows = missing.map((ch) => [{ text: `📢 ${smallcaps("Join")} ${ch}`, url: `https://t.me/${String(ch).replace("@", "")}` }]);
+        rows.push([{ text: `✅ ${smallcaps("I have joined")}`, url: `https://t.me/${me.result.username}?start=${a}` }]);
         return say("Please join the channel(s) below to get the file.", { reply_markup: { inline_keyboard: rows } });
       }
     }
@@ -1433,7 +1490,7 @@ async function handle(env, msg) {
       ["broadcast", "broadcast", [["/broadcast", "send to all (reply to a message)"], ["/broadcast_expired", "message expired users (reply)"], ["/notify_send", "message alert subscribers (reply)"], ["/schedule 20:00", "send a message later (reply)"]]],
       ["ban", "ban", [["/add_banuser ID", "ban a user"], ["/del_banuser ID", "unban a user"], ["/banuser_list", "list banned users"]]],
       ["paid", "paid plans", [["/addpaid ID 12 hours", "give a paid plan (seconds, minutes, hours, days)"], ["/removepaid ID", "remove a paid plan"], ["/gift ID 1 day", "give a plan as a gift"], ["/expiring", "plans ending soon (/expiring remind)"], ["/listpaid", "list paid users"], ["/payments", "payment records"]]],
-      ["stats", "stats", [["/users", "total users"], ["/stats", "users, paid users, plans ending soon"], ["/info ID", "details of one user"], ["/find @username", "find a user by ID or username"], ["/clicks link", "how many times a link opened"], ["/top_links", "most opened links"]]],
+      ["stats", "stats", [["/users", "everyone who started the bot (tap a name to open the profile)"], ["/stats", "users, paid users, plans ending soon"], ["/info ID", "details of one user"], ["/find @username", "find a user by ID or username"], ["/clicks link", "how many times a link opened"], ["/top_links", "most opened links"]]],
       ["coupons", "coupons", [["/coupon NAME 20", "create a discount coupon"], ["/coupon_del NAME", "remove a coupon"], ["/coupon_list", "list coupons"]]],
       ["fsub", "force subscribe", [["/forcesub on|off", "turn on or off"], ["/add_fsub @channel", "add a channel"], ["/del_fsub @channel", "remove a channel"], ["/fsub_chnl", "list channels"]]],
       ["samples", "samples", [["/add_preview", "add a free sample (reply)"], ["/clear_preview", "remove all samples"]]],
@@ -1462,7 +1519,10 @@ async function handle(env, msg) {
     return say(await makeLink(env, first, last));
   }
 
-  if (cmd === "/users") return say(`Total users: ${(await listKeys(env, "u:")).length}`);
+  if (cmd === "/users") {
+    const v = await usersPage(env, 0);
+    return say(v.text, { reply_markup: { inline_keyboard: v.kb } });
+  }
 
   if (cmd === "/add_banuser" && a) { await env.DB.put(`ban:${a}`, "1"); await L(`Banned user ${a}`); return say("User banned."); }
   if (cmd === "/del_banuser" && a) { await env.DB.delete(`ban:${a}`); await L(`Unbanned user ${a}`); return say("User unbanned."); }
@@ -1777,7 +1837,7 @@ export default {
           { command: "help", description: smallcaps("All admin commands") },
           { command: "genlink", description: smallcaps("Link for a replied message") },
           { command: "batch", description: smallcaps("Link for many files") },
-          { command: "users", description: smallcaps("Total users") },
+          { command: "users", description: smallcaps("Everyone who started the bot") },
           { command: "broadcast", description: smallcaps("Send to all users") },
           { command: "addpaid", description: smallcaps("Give a paid plan") },
           { command: "removepaid", description: smallcaps("Remove a paid plan") },
