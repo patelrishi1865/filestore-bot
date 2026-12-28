@@ -121,7 +121,7 @@ const NEEDS = {
   "/free": "settings", "/set_free_limit": "settings", "/auto_del": "settings", "/protect": "settings",
   "/set_welcome": "settings", "/set_start_photo": "settings", "/set_plans_photo": "settings", "/set_pay": "settings",
   "/expiring": "paid", "/gift": "paid", "/schedule": "broadcast", "/find": "stats", "/set_trial": "settings",
-  "/export": "owner", "/maintenance": "owner",
+  "/export": "owner", "/maintenance": "owner", "/label": "upload", "/note": "stats", "/health": "owner", "/restore": "owner",
   "/sale": "owner", "/backup": "owner", "/add_admins": "owner", "/del_admins": "owner", "/admin_list": "owner", "/payments_clear": "owner",
 };
 
@@ -206,174 +206,116 @@ async function logAct(env, from, text) {
 }
 
 const GUIDE = [
-  ["basics", null, "Basics", [
-    "• /panel opens the buttons menu.",
-    "• /help lists every command you are allowed to use.",
-    "• /guide opens this how-to menu.",
-    "• Every user can send /id to the bot to see their own ID number. You need that number for commands like /addpaid.",
-    "• Users can send: /trial, /plans, /preview, /myplan, /redeem CODE, /support message, /feedback 5 Great bot!, /notify on",
-    "• Started something by mistake (like Edit)? Send: cancel",
-    "• The Back button goes one step back.",
-  ]],
-  ["upload", "upload", "How to upload files", [
-    "1. Send any file, photo, video or text to this bot.",
-    "2. The bot saves it and replies with a link.",
-    "3. Share the link. Whoever opens it gets the file.",
-    "",
-    "Link for an older message: reply to that message with",
-    "/genlink",
-    "",
-    "Many files, one link: open the storage channel, copy the link of the FIRST post and of the LAST post, then send:",
-    "/batch https://t.me/c/123/10 https://t.me/c/123/15",
-    "(max 100 files, and you need access to the storage channel)",
-  ]],
-  ["paid", "paid", "Paid plans", [
-    "A user pays you (UPI or crypto) and sends you their ID. Then you activate the plan:",
-    "/addpaid 5551234567 30 days",
-    "/addpaid 5551234567 12 hours",
-    "/addpaid 5551234567 90 minutes",
-    "/addpaid 5551234567 45 seconds",
-    "No unit = days. Giving a plan again adds time on top.",
-    "",
-    "Also: /removepaid 5551234567",
-    "/listpaid shows who is paid, /payments shows past plans.",
-    "Tip: the user sends /id to the bot to get their number.",
-  ]],
-  ["stats", "stats", "Stats and user info", [
-    "/stats - totals: users, paid users, plans ending soon",
-    "/users - everyone who started the bot, 10 per page. Tap a name to open that profile.",
-    "/info 5551234567 - everything about one user",
-    "/top_links - the most opened links",
-    "/clicks https://t.me/YourBot?start=... - how many times one link was opened",
-  ]],
-  ["coupons", "coupons", "Coupons", [
-    "Create: /coupon DIWALI 20 50",
-    "(20% off, works 50 times - the last number is optional)",
-    "The user sends: /redeem DIWALI",
-    "Then their /plans shows the lower prices.",
-    "",
-    "/coupon_list shows all coupons",
-    "/coupon_del DIWALI removes one",
-  ]],
-  ["fsub", "fsub", "Force subscribe", [
-    "Users must join your channel before they get files.",
-    "1. Make this bot an admin in your channel.",
-    "2. /add_fsub @mychannel",
-    "3. /forcesub on",
-    "",
-    "/fsub_chnl lists channels (max 4)",
-    "/del_fsub @mychannel removes one",
-    "/forcesub off turns it off",
-  ]],
-  ["samples", "samples", "Free samples", [
-    "A sample lets buyers try before paying.",
-    "1. Send a sample file to the bot.",
-    "2. Reply to it with /add_preview (max 5)",
-    "",
-    "Users see samples with the Free sample button or /preview, and also when their free limit is over.",
-    "/clear_preview removes all samples.",
-  ]],
-  ["broadcast", "broadcast", "Broadcast", [
-    "1. Write your message to the bot (text, photo, anything).",
-    "2. Reply to that message with one of these:",
-    "/broadcast - to all users",
-    "/broadcast_expired - to users whose paid plan ended",
-    "/notify_send - to users who turned alerts on",
-    "",
-    "With many users the bot sends in parts. It then shows a continue command - reply to the same message with it.",
-  ]],
-  ["ban", "ban", "Ban and unban", [
-    "/add_banuser 5551234567",
-    "/del_banuser 5551234567",
-    "/banuser_list",
-    "A banned user gets no replies from the bot.",
-  ]],
-  ["settings", "settings", "Settings", [
-    "/free off - only paid users get files (on = free users allowed)",
-    "/set_free_limit 3 - free links per day",
-    "/auto_del 30 - files delete after 30 minutes (0 = off)",
-    "/protect on - users cannot forward or save files",
-    "/set_welcome Hello {name}! - welcome text",
-    "/set_start_photo - reply to a photo",
-    "/set_plans_photo - reply to a photo",
-    "/set_pay UPI: name@bank - shown under /plans",
-  ]],
-  ["trial", "settings", "Free trial", [
-    "Lets a person try paid access once, for free.",
-    "User sends: /trial (or taps Free trial under /plans)",
-    "Each person can use it one time only.",
-    "",
-    "Change the time: /set_trial 2 hours",
-    "Turn off: /set_trial off    Turn on: /set_trial on",
-    "Panel: Settings > Trial on / Trial off",
-    "Check one person: /info 5551234567 shows 'Free trial used'.",
-  ]],
-  ["expiring", "paid", "Expiring plans", [
-    "/expiring - who is ending in the next 3 days",
-    "/expiring 7 days    /expiring 12 hours",
-    "/expiring remind - send them a reminder now",
-    "(12 people at a time - send it again for the rest)",
-    "",
-    "The bot also reminds by itself 2 days before a plan ends (for plans of 3 days or more).",
-    "Panel: Paid plans > Expiring soon / Remind them",
-  ]],
-  ["gift", "paid", "Gifts", [
-    "Give a plan without payment:",
-    "/gift 5551234567 1 day",
-    "/gift 5551234567 3 hours",
-    "The user gets a gift message. It shows as (gift) in /payments and in the activity log.",
-  ]],
-  ["find", "stats", "Find a user", [
-    "/find 5551234567 - by ID",
-    "/find @rahul_x - by username",
-    "Shows plan, trial, ban, sudo and alerts.",
-    "Username search works for people who opened the bot with /start (the bot learns the name then).",
-    "Panel: Users & stats > Find user",
-  ]],
-  ["schedule", "broadcast", "Schedule a message", [
-    "1. Write the message to the bot.",
-    "2. Reply to it with one of these:",
-    "/schedule 20:00 - today 8 PM IST (tomorrow if passed)",
-    "/schedule 2 hours",
-    "/schedule 27/12/2026 09:30",
-    "/schedule 20:00 expired - only expired users",
-    "/schedule 20:00 alerts - only users with alerts on",
-    "",
-    "/schedule list - waiting messages",
-    "/schedule cancel 1 - cancel number 1",
-    "Keep the message in this chat until it is sent. It goes out in parts (about 25 users every 5 minutes).",
-  ]],
-  ["owner", "owner", "Owner tools", [
-    "Plan prices: Panel > Plans > Edit 1, then send: 250 3 (that is Rs 250 and $3).",
-    "New plan: Panel > Plans > Add plan, then send: 2 weeks | 120 | 1.50",
-    "",
-    "Sale: Panel > Sale, or send /sale 20 24h. Stop with /sale off.",
-    "",
-    "Sudo users: Panel > Sudo users > Add sudo (type the ID or forward their message). Tap a person to set Yes or No for each right.",
-    "",
-    "Activity log: Panel > Activity log shows who changed what and when.",
-    "/backup sends you a file with users and plans.",
-  ]],
-  ["export", "owner", "Export (CSV)", [
-    "/export - users list (ID, joined, paid until, banned, sudo, alerts)",
-    "/export payments - payment records",
-    "Opens in Excel or Google Sheets.",
-    "Panel: Users & stats > Export users CSV",
-  ]],
-  ["maintenance", "owner", "Maintenance mode", [
-    "Stops the bot for users while you work on it.",
-    "/maintenance on Back in 1 hour - users see your text",
-    "/maintenance off",
-    "/maintenance - shows the status",
-    "Owner and sudo users can still use the bot.",
-    "Panel: Settings > Maintenance on / off",
-  ]],
-  ["feedback", "owner", "Feedback", [
-    "Users send: /feedback 5 Great bot!",
-    "(the 1-5 rating first is optional)",
-    "You get 'Feedback from ...' - reply to it to answer the user.",
-    "/stats shows the average rating.",
-  ]],
+  { k: "basics", r: null, e: "📌", t: "Basics",
+    what: "Learn the bot in one minute.",
+    steps: ["Send {/panel} to open the buttons menu", "Send {/help} to see every command you can use", "Open How to use in the panel any time"],
+    ex: [["/panel", "buttons menu"], ["/help", "list of your commands"], ["/guide", "this how-to menu"], ["/myrights", "see what you are allowed to do"], ["/id", "shows a Telegram ID number"]],
+    tip: "Started something by mistake (like Edit)? Send cancel." },
+  { k: "users", r: null, e: "👥", t: "What your users can do",
+    what: "These commands work for everyone who opens the bot.",
+    steps: ["Tell your users to send {/start} first", "Share file links so they get files", "Point them to {/plans} when they want more"],
+    ex: [["/plans", "prices and the Buy button"], ["/preview", "free sample"], ["/myplan", "their plan and time left"], ["/trial", "free trial, one time"], ["/redeem DIWALI", "use a discount coupon"], ["/catalog", "newest uploads by name"], ["/search summer", "find uploads by name"], ["/history", "their plan history"], ["/support I paid but no plan", "message to the owner"], ["/feedback 5 Great bot!", "rating (1 to 5) and feedback"], ["/notify on", "alerts for new uploads"]],
+    tip: "Users get their own ID with {/id}. You need it for {/addpaid}." },
+  { k: "upload", r: "upload", e: "📤", t: "Upload files",
+    what: "Send files to the bot and get a link to share.",
+    steps: ["Send any file, photo, video or text to this bot", "The bot saves it and replies with a link", "Share the link. Whoever opens it gets the file"],
+    ex: [["/genlink", "reply to an older message to get its link"], ["/batch https://t.me/c/123/10 https://t.me/c/123/15", "one link for many files (first and last post of the storage channel, max 100)"]],
+    tip: "Each upload also gets a name from its caption, so it shows in the catalog." },
+  { k: "catalog", r: "upload", e: "🔎", t: "Search and catalog",
+    what: "Let people find your uploads by name.",
+    steps: ["Upload a file. The bot names it from the caption or file name", "Rename it with {/label} if you want", "Users open {/catalog} or {/search}"],
+    ex: [["/label https://t.me/YourBot?start=12-12-abc Summer Pack", "set or change the name of a link"], ["/label https://t.me/YourBot?start=12-12-abc off", "hide a link from the catalog"], ["/catalog", "newest uploads (users)"], ["/search summer", "uploads with summer in the name (users)"]],
+    tip: "People still need access (paid plan or free limit) to open a file." },
+  { k: "paid", r: "paid", e: "💳", t: "Paid plans",
+    what: "Give a user paid access for a fixed time.",
+    steps: ["The user pays you and sends their ID", "You send the command below", "The bot tells the user the plan is on"],
+    ex: [["/addpaid 5551234567 30 days", "gives 30 days"], ["/addpaid 5551234567 12 hours", "gives 12 hours"], ["/removepaid 5551234567", "takes it back"], ["/listpaid", "who is paid right now"], ["/history 5551234567", "plan history of that user"]],
+    tip: "The user sends {/id} to the bot to get their number. No unit means days." },
+  { k: "stats", r: "stats", e: "📊", t: "Stats and user info",
+    what: "See how the bot is doing and look up users.",
+    steps: ["Use {/stats} for the totals", "Use {/users} to see everyone", "Use {/find} or {/info} for one person"],
+    ex: [["/stats", "users, paid users, plans ending soon"], ["/users", "everyone who started the bot (tap a button to open a profile)"], ["/find @rahul_x", "find by username or ID"], ["/info 5551234567", "plan, trial, ban and notes of one user"], ["/note 5551234567 pays by crypto", "save a private note about a user"], ["/note 5551234567 clear", "remove that note"], ["/top_links", "most opened links"], ["/clicks https://t.me/YourBot?start=...", "how many times one link was opened"]],
+    tip: "Notes show in {/info}. Only admins can see them." },
+  { k: "coupons", r: "coupons", e: "🏷", t: "Coupons",
+    what: "Give discounts with a code.",
+    steps: ["Create a coupon", "Tell your users the code", "They send {/redeem CODE} and see lower prices in {/plans}"],
+    ex: [["/coupon DIWALI 20 50", "20% off, works 50 times (the last number is optional)"], ["/coupon_list", "all coupons"], ["/coupon_del DIWALI", "remove a coupon"]],
+    tip: "A sale and a coupon do not add up. The bigger discount is used." },
+  { k: "fsub", r: "fsub", e: "📢", t: "Force subscribe",
+    what: "Users must join your channel before they get files.",
+    steps: ["Make this bot an admin in your channel", "Add the channel", "Turn force subscribe on"],
+    ex: [["/add_fsub @mychannel", "add a channel (max 4)"], ["/forcesub on", "turn it on"], ["/fsub_chnl", "list channels"], ["/del_fsub @mychannel", "remove a channel"], ["/forcesub off", "turn it off"]],
+    tip: "If the bot is not an admin in the channel, the check cannot work." },
+  { k: "samples", r: "samples", e: "🎁", t: "Free samples",
+    what: "Let buyers try before they pay.",
+    steps: ["Send a sample file to the bot", "Reply to it with {/add_preview} (max 5)", "Users see it with the Free sample button or {/preview}"],
+    ex: [["/add_preview", "add the replied file as a sample"], ["/clear_preview", "remove all samples"]],
+    tip: "Samples also show when a user's free limit is over." },
+  { k: "broadcast", r: "broadcast", e: "📣", t: "Broadcast",
+    what: "Send one message to many users.",
+    steps: ["Write your message to the bot (text, photo, anything)", "Reply to it with a command below", "If there are many users the bot sends in parts and shows a continue command"],
+    ex: [["/broadcast", "to all users"], ["/broadcast_expired", "to users whose plan ended"], ["/notify_send", "to users who turned alerts on"]],
+    tip: "To send later, use {/schedule} instead." },
+  { k: "schedule", r: "broadcast", e: "🗓", t: "Schedule a message",
+    what: "Send a message at a time you choose.",
+    steps: ["Write the message to the bot", "Reply to it with the schedule command", "Keep the message in this chat until it is sent"],
+    ex: [["/schedule 20:00", "today 8 PM IST (tomorrow if it has passed)"], ["/schedule 2 hours", "after 2 hours"], ["/schedule 27/12/2026 09:30", "a date and time (IST)"], ["/schedule 20:00 expired", "only expired users"], ["/schedule list", "waiting messages"], ["/schedule cancel 1", "cancel number 1"]],
+    tip: "It goes out in parts, about 25 users every 5 minutes." },
+  { k: "ban", r: "ban", e: "🚫", t: "Ban and unban",
+    what: "Stop a user from using the bot.",
+    steps: ["Get the user's ID with {/find} or {/users}", "Ban the user", "Unban any time"],
+    ex: [["/add_banuser 5551234567", "ban"], ["/del_banuser 5551234567", "unban"], ["/banuser_list", "all banned users"]],
+    tip: "A banned user gets no replies." },
+  { k: "settings", r: "settings", e: "⚙️", t: "Settings",
+    what: "Change how the bot behaves.",
+    steps: ["Pick a setting", "Send the command", "Check it in {/panel} then Settings"],
+    ex: [["/free off", "only paid users get files (on = free users allowed)"], ["/set_free_limit 3", "free links per day"], ["/auto_del 30", "files delete after 30 minutes (0 = off)"], ["/protect on", "users cannot forward or save files"], ["/set_welcome Hello {name}!", "welcome text"], ["/set_start_photo", "reply to a photo"], ["/set_plans_photo", "reply to a photo"], ["/set_pay UPI: name@bank", "shown under /plans"]],
+    tip: "Put the word name inside curly brackets in the welcome text to show the user's name." },
+  { k: "trial", r: "settings", e: "🆓", t: "Free trial",
+    what: "Let a person try paid access once for free.",
+    steps: ["The user sends {/trial} or taps Free trial under /plans", "It works one time per person", "Change the time or turn it off"],
+    ex: [["/set_trial 2 hours", "trial time"], ["/set_trial off", "turn off"], ["/set_trial on", "turn on"]],
+    tip: "{/info 5551234567} shows if a person already used the trial." },
+  { k: "expiring", r: "paid", e: "⏳", t: "Expiring plans",
+    what: "See and remind users whose plan is ending.",
+    steps: ["Check who is ending soon", "Send reminders now if you want", "The bot also reminds by itself 2 days before the end"],
+    ex: [["/expiring", "next 3 days"], ["/expiring 7 days", "next 7 days"], ["/expiring remind", "send them a reminder now"]],
+    tip: "Reminders go to 12 people at a time. Send it again for the rest." },
+  { k: "gift", r: "paid", e: "🎁", t: "Gifts",
+    what: "Give a plan without a payment.",
+    steps: ["Send the gift command", "The user gets a gift message", "It shows as (gift) in {/payments}"],
+    ex: [["/gift 5551234567 1 day", "gift 1 day"], ["/gift 5551234567 3 hours", "gift 3 hours"]],
+    tip: "Gifts also appear in the activity log." },
+  { k: "owner", r: "owner", e: "👑", t: "Owner tools",
+    what: "Things only the owner can do.",
+    steps: ["Open {/panel} and pick a section", "Plans, Sale, Sudo users and Activity log are owner only", "Use the commands for quick work"],
+    ex: [["/sale 20 24h", "20% sale for 24 hours (/sale off to stop)"], ["/give_sudo 5551234567", "make someone a sudo user"], ["/sudolist", "sudo users with names"], ["/backup", "download users and plans"]],
+    tip: "Plan prices: Panel, Plans, Edit 1, then send 250 3 (Rs 250 and $3)." },
+  { k: "export", r: "owner", e: "📥", t: "Export (CSV)",
+    what: "Get your data in a file for Excel or Google Sheets.",
+    steps: ["Send the command", "Open the file in a spreadsheet app"],
+    ex: [["/export", "users list"], ["/export payments", "payment records"]],
+    tip: "Also in Panel, Users and stats, Export users CSV." },
+  { k: "maintenance", r: "owner", e: "🚧", t: "Maintenance mode",
+    what: "Pause the bot for users while you work.",
+    steps: ["Turn it on with a message", "Work on the bot", "Turn it off"],
+    ex: [["/maintenance on Back in 1 hour", "users see your text"], ["/maintenance off", "bot works again"], ["/maintenance", "shows the status"]],
+    tip: "Owner and sudo users can still use the bot." },
+  { k: "feedback", r: "owner", e: "💬", t: "Feedback",
+    what: "Hear from your users.",
+    steps: ["Users send {/feedback 5 Great bot!}", "You get 'Feedback from ...' in the bot", "Reply to that message to answer the user"],
+    ex: [["/feedback 5 Great bot!", "what a user sends (rating 1 to 5 is optional)"]],
+    tip: "{/stats} shows the average rating." },
+  { k: "health", r: "owner", e: "🩺", t: "Bot health",
+    what: "Check that everything works.",
+    steps: ["Send the command", "Green means fine, orange means look at it", "If Telegram is not connected, open the /setup link again"],
+    ex: [["/health", "connection, storage, auto jobs, maintenance and waiting jobs"]],
+    tip: "Auto jobs (cron) should show a recent time. If not, check the Cron trigger in Cloudflare." },
+  { k: "restore", r: "owner", e: "♻️", t: "Restore a backup",
+    what: "Put your data back from a backup file.",
+    steps: ["Keep the file you got from {/backup}", "Send that file to the bot, then reply to it with {/restore}", "Tap Yes restore. It runs in small parts and the bot tells you when it is done"],
+    ex: [["/backup", "download a backup file"], ["/restore", "reply to a backup file with this"]],
+    tip: "Make a fresh {/backup} before you restore. Same IDs are replaced." },
 ];
 
 const human = (ms) => {
@@ -406,6 +348,7 @@ async function giveTrial(env, id, cfg) {
   await env.DB.put(`p:${id}`, String(exp), { metadata: { exp } });
   await env.DB.put(`pd:${id}`, String(cfg.trial.ms));
   await env.DB.put(`tr:${id}`, "1");
+  await addHistory(env, id, { t: Date.now(), label: human(cfg.trial.ms), exp, kind: "trial" });
   return `Your free trial (${human(cfg.trial.ms)}) is active until ${fmtT(exp)}. Enjoy!`;
 }
 
@@ -416,6 +359,7 @@ async function userInfoText(env, uid) {
   const oldExp = Number((await env.DB.get(`p:${uid}`)) || 0);
   const cp = JSON.parse((await env.DB.get(`cp:${uid}`)) || "null");
   const pf = JSON.parse((await env.DB.get(`pf:${uid}`)) || "null");
+  const nt = JSON.parse((await env.DB.get(`nt:${uid}`)) || "null");
   return [
     smallcaps("◈ user info"),
     `ID: ${uid}`,
@@ -427,6 +371,7 @@ async function userInfoText(env, uid) {
     `Banned: ${(await env.DB.get(`ban:${uid}`)) ? "yes" : "no"}`,
     `Sudo: ${(await env.DB.get(`a:${uid}`)) ? "yes" : "no"}`,
     `Upload alerts: ${(await env.DB.get(`nf:${uid}`)) ? "on" : "off"}`,
+    ...(nt ? [`Note: ${nt.text} (by ${nt.by}, ${fmtDT(nt.t)})`] : []),
   ].join("\n");
 }
 
@@ -557,6 +502,109 @@ async function runSchedules(env) {
     }
     break;
   }
+}
+
+async function addHistory(env, uid, entry) {
+  const arr = JSON.parse((await env.DB.get(`ph:${uid}`)) || "[]");
+  arr.push(entry);
+  while (arr.length > 10) arr.shift();
+  await env.DB.put(`ph:${uid}`, JSON.stringify(arr));
+}
+
+const historyText = (uid, arr) => (arr.length
+  ? [`${smallcaps("◈ plan history")} (ID ${uid})`, ...arr.slice().reverse().map((x, n) => `${n + 1}. ${fmtDT(x.t)} – ${x.label}${x.kind ? " (" + x.kind + ")" : ""} → until ${fmtT(x.exp)}`)].join("\n")
+  : "No plan history yet. (Only plans given after this feature was added are listed.)");
+
+const autoName = (m) => {
+  const t = (m.caption || m.text || (m.document && m.document.file_name) || (m.video && m.video.file_name) || (m.audio && (m.audio.title || m.audio.file_name)) || "").split("\n")[0].trim();
+  if (t) return Array.from(t).slice(0, 50).join("");
+  return m.photo ? "Photo" : m.video ? "Video" : m.audio ? "Audio" : m.voice ? "Voice" : m.document ? "File" : "Upload";
+};
+
+async function catalogPage(env, pg, q) {
+  const items = [];
+  let cursor;
+  do {
+    const page = await env.DB.list({ prefix: "lb:", cursor });
+    for (const k of page.keys) if (k.metadata && k.metadata.name) items.push({ key: k.name, name: k.metadata.name, t: k.metadata.t || 0 });
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  items.sort((x, y) => y.t - x.t);
+  const found = q ? items.filter((x) => x.name.toLowerCase().includes(q.toLowerCase())) : items;
+  const per = 8;
+  const pages = Math.max(1, Math.ceil(found.length / per));
+  pg = Math.min(Math.max(0, pg), pages - 1);
+  const me = await tg(env, "getMe");
+  const bot = me.result.username;
+  const kb = [];
+  for (const x of found.slice(pg * per, pg * per + per)) {
+    const [f, l] = x.key.split(":")[2].split("-");
+    const sig = await sign(env, `${f}-${l}`);
+    kb.push([{ text: `📁 ${Array.from(x.name).slice(0, 32).join("")}`, url: `https://t.me/${bot}?start=${f}-${l}-${sig}` }]);
+  }
+  const qq = Array.from(q || "").slice(0, 25).join("");
+  const nav = [];
+  if (pg > 0) nav.push(btn("Prev", `cat:${pg - 1}:${qq}`));
+  if (pg < pages - 1) nav.push(btn("Next", `cat:${pg + 1}:${qq}`));
+  if (nav.length) kb.push(nav);
+  const text = found.length
+    ? `📚 ${smallcaps(q ? "search results" : "catalog")}: ${found.length}\n📄 ${smallcaps("page")} ${pg + 1} ${smallcaps("of")} ${pages}\n\nTap a name to open it.`
+    : q ? "Nothing found for that word. Try another word." : "The catalog is empty for now.";
+  return { text, kb };
+}
+
+function sanitizeBackup(d) {
+  if (!d || typeof d !== "object") return null;
+  const ids = (v) => (Array.isArray(v) ? v.map(String).filter((x) => /^\d{1,15}$/.test(x)) : []);
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const out = {
+    users: ids(d.users).slice(0, 20000),
+    banned: ids(d.banned),
+    alerts: ids(d.alert_subscribers),
+    paid: arr(d.paid).filter((x) => x && /^\d{1,15}$/.test(String(x.id)) && Number(x.exp) > 0).map((x) => ({ id: String(x.id), exp: Number(x.exp) })).slice(0, 5000),
+    sudo: arr(d.sudo).map((x) => (x && typeof x === "object"
+      ? { id: String(x.id), name: String(x.name || ""), username: String(x.username || ""), rights: arr(x.rights).filter((r) => ALL_RIGHTS.includes(r)) }
+      : { id: String(x), name: "", username: "", rights: ["upload"] })).filter((x) => /^\d{1,15}$/.test(x.id)),
+    coupons: arr(d.coupons).filter((x) => x && /^[A-Z0-9]{2,20}$/.test(String(x.name)) && Number(x.pct) >= 1 && Number(x.pct) <= 90)
+      .map((x) => ({ name: String(x.name), pct: Number(x.pct), left: x.left === null || x.left === undefined ? null : Number(x.left) })),
+    labels: arr(d.labels).filter((x) => x && /^\d{14}:\d+-\d+$/.test(String(x.key)))
+      .map((x) => ({ key: String(x.key), name: String(x.name || "").slice(0, 60), t: Number(x.t) || 0 })).slice(0, 2000),
+    settings: d.settings && typeof d.settings === "object" ? d.settings : null,
+  };
+  const total = out.users.length + out.paid.length + out.sudo.length + out.coupons.length + out.banned.length + out.labels.length;
+  return total || out.settings ? out : null;
+}
+
+async function runRestore(env, budget) {
+  const raw = await env.DB.get("rsjob");
+  if (!raw) return false;
+  const job = JSON.parse(raw);
+  const d = job.data;
+  const steps = [
+    [() => (d.settings ? [d.settings] : []), (x) => env.DB.put("cfg", JSON.stringify(x))],
+    [() => d.coupons, (x) => env.DB.put(`cpn:${x.name}`, JSON.stringify({ pct: x.pct, left: x.left }))],
+    [() => d.sudo, (x) => putSudo(env, x.id, { name: x.name, username: x.username, rights: x.rights })],
+    [() => d.banned, (x) => env.DB.put(`ban:${x}`, "1")],
+    [() => d.paid, (x) => env.DB.put(`p:${x.id}`, String(x.exp), { metadata: { exp: x.exp } })],
+    [() => d.alerts, (x) => env.DB.put(`nf:${x}`, "1")],
+    [() => d.labels, (x) => env.DB.put(`lb:${x.key}`, "1", { metadata: { name: x.name, t: x.t } })],
+    [() => d.users, (x) => env.DB.put(`u:${x}`, "1")],
+  ];
+  let left = budget;
+  while (left > 0 && job.step < steps.length) {
+    const list = steps[job.step][0]();
+    if (job.idx >= list.length) { job.step++; job.idx = 0; continue; }
+    await steps[job.step][1](list[job.idx]);
+    job.idx++; job.done++; left--;
+  }
+  if (job.step >= steps.length) {
+    await env.DB.delete("rsjob");
+    await tg(env, "sendMessage", { chat_id: job.by, text: `Restore finished: ${job.done} items written.` });
+    await logAct(env, { id: job.by, first_name: "Restore" }, `Restore finished (${job.done} items)`);
+  } else {
+    await env.DB.put("rsjob", JSON.stringify(job));
+  }
+  return true;
 }
 
 async function listPaid(env) {
@@ -734,7 +782,7 @@ async function ownerUrl(env) {
 const ownerHref = (env) => OWNER_URL_CACHE || `tg://user?id=${env.OWNER_ID}`;
 
 const EMO = {
-  "Back": "🔙", "Refresh": "🔄", "Prev": "⬅️", "Newer": "⬅️", "Find user": "🔍", "Users list": "👥", "Export users CSV": "📤",
+  "Back": "🔙", "Refresh": "🔄", "Prev": "⬅️", "Newer": "⬅️", "Find user": "🔍", "Users list": "👥", "Yes restore": "✅", "Export users CSV": "📤",
   "List paid users": "📋", "Expiring soon": "⏳", "Remind them": "🔔", "Turn on": "🟢", "Turn off": "🔴",
   "Show samples": "👀", "Clear samples": "🗑", "Delete: off": "⏱", "10 min": "⏱", "30 min": "⏱", "60 min": "⏱",
   "Protect on": "🔒", "Protect off": "🔓", "Free on": "🟢", "Free off": "🔴", "Limit -1": "➖", "Limit +1": "➕",
@@ -796,6 +844,18 @@ async function usersPage(env, pg) {
   };
 }
 
+const richText = (t) => String(t).split(/(\{[^}]+\})/).map((x) => (x.startsWith("{") && x.endsWith("}") ? `<code>${esc(x.slice(1, -1))}</code>` : esc(smallcaps(x)))).join("");
+
+function guideTopicHtml(tp) {
+  const nums = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣"];
+  const out = [`<b>${tp.e} ${esc(smallcaps(tp.t))}</b>`];
+  out.push(`<blockquote>📌 <i>${esc(smallcaps("What it does"))}</i>\n${richText(tp.what)}</blockquote>`);
+  if (tp.steps && tp.steps.length) out.push(`<blockquote>🪜 <i>${esc(smallcaps("Steps"))}</i>\n${tp.steps.map((x, n) => `${nums[n] || "▪️"} ${richText(x)}`).join("\n")}</blockquote>`);
+  if (tp.ex && tp.ex.length) out.push(`<blockquote>💡 <i>${esc(smallcaps("Examples"))}</i> ${esc(smallcaps("(tap a command to copy)"))}\n${tp.ex.map(([c, d]) => `<code>${esc(c)}</code>\n↳ ${richText(d)}`).join("\n\n")}</blockquote>`);
+  if (tp.tip) out.push(`<blockquote>⚠️ ${richText("Tip: " + tp.tip)}</blockquote>`);
+  return out.join("\n");
+}
+
 async function panelView(env, page, viewer = { owner: true, rights: ALL_RIGHTS }) {
   const cfg = await getCfg(env);
   const b = btn;
@@ -818,16 +878,16 @@ async function panelView(env, page, viewer = { owner: true, rights: ALL_RIGHTS }
     return { text: `${smallcaps("◈ activity log")} (${all.length})\n\n${lines.join("\n\n") || "Nothing logged yet."}`, kb };
   }
   if (page === "guide") {
-    const open = GUIDE.filter(([, r]) => canView(r));
+    const open = GUIDE.filter((tp) => canView(tp.r));
     const kb = [];
-    for (let i = 0; i < open.length; i += 2) kb.push(open.slice(i, i + 2).map(([k, , t]) => bn(`${GUIDE_EMO[k] || "📘"} ${smallcaps(t)}`, `pn:g:${k}`)));
+    for (let n = 0; n < open.length; n += 2) kb.push(open.slice(n, n + 2).map((tp) => bn(`${tp.e} ${smallcaps(tp.t)}`, `pn:g:${tp.k}`)));
     kb.push(back);
-    return { text: `${smallcaps("◈ how to use")}\nTap a topic to see step by step examples.`, kb };
+    return { text: `${smallcaps("◈ how to use")}\nPick a topic. Each one shows steps and examples.`, kb };
   }
   if (page.startsWith("g:")) {
-    const topic = GUIDE.find(([k]) => k === page.slice(2));
-    if (!topic || !canView(topic[1])) return { text: "Topic not found.", kb: [[b("Back", "pn:guide")]] };
-    return { text: `${smallcaps("◈ " + topic[2])}\n\n${topic[3].join("\n")}`, kb: [[b("Back", "pn:guide")]] };
+    const tp = GUIDE.find((x) => x.k === page.slice(2));
+    if (!tp || !canView(tp.r)) return { text: "Topic not found.", kb: [[b("Back", "pn:guide")]] };
+    return { html: true, text: guideTopicHtml(tp), kb: [[b("Back to topics", "pn:guide")]] };
   }
   if (page === "sudo") {
     const list = await listSudo(env);
@@ -955,7 +1015,7 @@ function panelRight(data) {
     return ({ users: "stats", paid: "paid", fsub: "fsub", samples: "samples", coupons: "coupons", auto: "settings", broadcast: "broadcast", settings: "settings" })[pg] || null;
   }
   const act = data.slice(3);
-  if (/^(pe:|pdy:|pb:|padd|perks|footer|sale_|sudo|sr:|sra:|srm:|maint_|export)/.test(act)) return "owner";
+  if (/^(pe:|pdy:|pb:|padd|perks|footer|sale_|sudo|sr:|sra:|srm:|maint_|export|rs)/.test(act)) return "owner";
   if (act.startsWith("fsub_")) return "fsub";
   if (act.startsWith("uopen:")) return "stats";
   if (/^(ad_|prot_|free_|lim_|trial_)/.test(act)) return "settings";
@@ -1033,6 +1093,20 @@ async function handlePanel(env, cq) {
       return;
     }
     else if (act === "findask") return ask({ act: "find" }, "Send the user's ID or @username.\n\nExamples: 5551234567 or @rahul_x\n\nSend cancel to stop. This waits 5 minutes.");
+    else if (act === "rsno") {
+      await env.DB.delete(`rs:${id}`);
+      return tg(env, "sendMessage", { chat_id: chat, text: "Restore cancelled." });
+    }
+    else if (act === "rsok") {
+      const raw = await env.DB.get(`rs:${id}`);
+      if (!raw) return tg(env, "sendMessage", { chat_id: chat, text: "This restore request expired. Send /restore again." });
+      await env.DB.put("rsjob", JSON.stringify({ data: JSON.parse(raw), step: 0, idx: 0, by: id, done: 0 }));
+      await env.DB.delete(`rs:${id}`);
+      await L("Started restoring a backup");
+      await tg(env, "sendMessage", { chat_id: chat, text: "Restore started. It runs in small parts (about 35 items every 5 minutes) and I will message you when it is finished." });
+      await runRestore(env, 20);
+      return;
+    }
     else if (act.startsWith("uopen:")) {
       const uid = act.slice(6);
       const pf = JSON.parse((await env.DB.get(`pf:${uid}`)) || "null");
@@ -1085,6 +1159,11 @@ async function handleCb(env, cq) {
   const mt = await env.DB.get("maint");
   if (mt && String(id) !== String(env.OWNER_ID) && !(await env.DB.get(`a:${id}`))) return tg(env, "sendMessage", { chat_id: id, text: mt });
   if (cq.data && (cq.data.startsWith("pn:") || cq.data.startsWith("pa:"))) return handlePanel(env, cq);
+  if (cq.data && cq.data.startsWith("cat:") && cq.message) {
+    const [, n, ...rest] = cq.data.split(":");
+    const v = await catalogPage(env, Number(n) || 0, rest.join(":"));
+    return tg(env, "editMessageText", { chat_id: cq.message.chat.id, message_id: cq.message.message_id, text: v.text, reply_markup: { inline_keyboard: v.kb } });
+  }
   const cfg = await getCfg(env);
   if (cq.data === "preview") {
     if (!cfg.previews.length) return tg(env, "sendMessage", { chat_id: id, text: "No sample is available right now." });
@@ -1119,6 +1198,8 @@ async function listKeys(env, prefix) {
 async function saveMsg(env, id, m, say) {
   const r = await tg(env, "copyMessage", { chat_id: env.CHANNEL_ID, from_chat_id: id, message_id: m.message_id });
   if (!r.ok) return say(`Could not save: ${r.description}`);
+  const tNow = Date.now();
+  await env.DB.put(`lb:${String(tNow).padStart(14, "0")}:${r.result.message_id}-${r.result.message_id}`, "1", { metadata: { name: autoName(m), t: tNow } });
   return say(await makeLink(env, r.result.message_id, r.result.message_id));
 }
 
@@ -1297,6 +1378,18 @@ async function handle(env, msg) {
 
   if (cmd === "/trial") return say(await giveTrial(env, id, await getCfg(env)));
 
+  if (cmd === "/history") {
+    const who = isAdmin && can("paid") && /^\d{5,15}$/.test(a || "") ? a : id;
+    return say(historyText(who, JSON.parse((await env.DB.get(`ph:${who}`)) || "[]")));
+  }
+
+  if (cmd === "/catalog" || cmd === "/search") {
+    const q = cmd === "/search" ? text.replace(/^\S+\s*/, "").trim() : "";
+    if (cmd === "/search" && !q) return say("Usage: /search <word>\nExample: /search summer");
+    const v = await catalogPage(env, 0, q);
+    return say(v.text, { reply_markup: { inline_keyboard: v.kb } });
+  }
+
   if (cmd === "/feedback") {
     const m = text.replace(/^\S+\s*/, "").trim();
     if (!m) return say("Usage: /feedback <your message>\nOptional rating first (1 to 5): /feedback 5 Great bot!");
@@ -1341,6 +1434,9 @@ async function handle(env, msg) {
       helpRow("/myplan", "see your plan"),
       helpRow("/trial", "try paid access once for free"),
       helpRow("/redeem CODE", "use a discount coupon"),
+      helpRow("/catalog", "newest uploads by name"),
+      helpRow("/search word", "find uploads by name"),
+      helpRow("/history", "your plan history"),
       helpRow("/feedback 5 text", "rate us or send feedback"),
       helpRow("/support message", "send a message to the owner"),
       helpRow("/notify on|off", "alerts for new uploads"),
@@ -1349,6 +1445,11 @@ async function handle(env, msg) {
   }
 
   if (!isAdmin) return;
+
+  if (cmd === "/myrights") {
+    if (isOwner) return say("You are the owner. You have every right.");
+    return say([smallcaps("◈ your rights"), ...RIGHTS.map(([k, label]) => `${sudo.rights.includes(k) ? "✅" : "❌"} ${RIGHT_EMO[k]} ${label}`), "", "Ask the owner if you need more."].join("\n"));
+  }
 
   const needRight = NEEDS[cmd];
   if (needRight && !can(needRight)) return say(needRight === "owner" ? "Only the owner can do this." : "You do not have the right for this. Ask the owner.");
@@ -1420,6 +1521,7 @@ async function handle(env, msg) {
     await env.DB.put(`pd:${a}`, String(d.ms));
     const meta = { label: d.label, exp, by: id, gift: true };
     await env.DB.put(`pay:${String(Date.now()).padStart(14, "0")}:${a}`, JSON.stringify(meta), { metadata: meta });
+    await addHistory(env, a, { t: Date.now(), label: d.label, exp, kind: "gift" });
     await tg(env, "sendMessage", { chat_id: a, text: `🎁 You got a gift! Your paid plan is active until ${fmtT(exp)}.` });
     await L(`Gifted ${d.label} of paid plan to ${a}`);
     return say(`Gift sent to ${a}: ${d.label} (until ${fmtT(exp)}).`);
@@ -1494,17 +1596,111 @@ async function handle(env, msg) {
     return say(`Scheduled for ${fmtDT(due)} to: ${aud}.\nKeep the message in this chat until it is sent.\nSee all: /schedule list`);
   }
 
+  if (cmd === "/label") {
+    const m = /start=(\d+)-(\d+)-/.exec(a || "");
+    const name = text.replace(/^\S+\s+\S+\s*/, "").trim();
+    if (!m || !name) return say("Usage: /label <file link> <name>\nExample: /label https://t.me/YourBot?start=12-12-abc Summer Pack\nHide from the catalog: /label <file link> off");
+    const suffix = `:${m[1]}-${m[2]}`;
+    const keys = (await listKeys(env, "lb:")).filter((k) => k.endsWith(suffix));
+    if (name.toLowerCase() === "off") {
+      for (const k of keys) await env.DB.delete(`lb:${k}`);
+      await L("Hid a link from the catalog");
+      return say(keys.length ? "Hidden from the catalog." : "That link was not in the catalog.");
+    }
+    const nm = Array.from(name).slice(0, 50).join("");
+    if (keys.length) {
+      const t0 = Number(keys[0].split(":")[0]);
+      await env.DB.put(`lb:${keys[0]}`, "1", { metadata: { name: nm, t: t0 } });
+    } else {
+      const tNow = Date.now();
+      await env.DB.put(`lb:${String(tNow).padStart(14, "0")}${suffix}`, "1", { metadata: { name: nm, t: tNow } });
+    }
+    await L(`Named a link: ${nm}`);
+    return say(`Saved. This link is now called: ${nm}`);
+  }
+
+  if (cmd === "/note") {
+    if (!a || !/^\d{5,15}$/.test(a)) return say("Usage: /note ID text\nExamples:\n/note 5551234567 pays by crypto\n/note 5551234567 (shows the note)\n/note 5551234567 clear");
+    const body = text.replace(/^\S+\s+\S+\s*/, "").trim();
+    const key = `nt:${a}`;
+    if (!body) {
+      const n = JSON.parse((await env.DB.get(key)) || "null");
+      return say(n ? `Note for ${a}:\n${n.text}\n(by ${n.by}, ${fmtDT(n.t)})` : "No note for this user.");
+    }
+    if (body.toLowerCase() === "clear") { await env.DB.delete(key); await L(`Removed the note of user ${a}`); return say("Note removed."); }
+    await env.DB.put(key, JSON.stringify({ text: Array.from(body).slice(0, 300).join(""), by: msg.from.first_name || String(id), t: Date.now() }));
+    await L(`Added a note to user ${a}`);
+    return say("Note saved. It shows in /info.");
+  }
+
+  if (cmd === "/health") {
+    const wi = (await tg(env, "getWebhookInfo")).result || {};
+    const last = Number((await env.DB.get("cron:last")) || 0);
+    const cfgH = await getCfg(env);
+    const maintOn = !!(await env.DB.get("maint"));
+    const waitDel = (await listKeys(env, "del:")).length;
+    const waitSch = (await listKeys(env, "sch:")).length;
+    const restoring = !!(await env.DB.get("rsjob"));
+    const ago = last ? Date.now() - last : null;
+    const sl = activeSale(cfgH);
+    return say([
+      smallcaps("◈ bot health"),
+      `${wi.url ? "🟢" : "🔴"} Telegram link: ${wi.url ? "connected" : "NOT connected - open the /setup link"} (waiting updates: ${wi.pending_update_count || 0})`,
+      `${wi.last_error_message ? "🟠" : "🟢"} Last Telegram error: ${wi.last_error_message ? wi.last_error_message + " (" + fmtDT(wi.last_error_date * 1000) + ")" : "none"}`,
+      "🟢 Storage: working",
+      `${ago !== null && ago < 40 * 60000 ? "🟢" : "🟠"} Auto jobs (cron): ${last ? "seen " + human(ago) + " ago" : "no run seen yet"}`,
+      `${maintOn ? "🟠" : "🟢"} Maintenance: ${maintOn ? "ON" : "off"} • Sale: ${sl ? sl.pct + "% until " + fmtT(sl.until) : "none"} • Free trial: ${cfgH.trial.on ? "on" : "off"}`,
+      `⏳ Waiting: ${waitDel} auto-delete(s), ${waitSch} scheduled message(s)${restoring ? ", restore running" : ""}`,
+    ].join("\n"));
+  }
+
+  if (cmd === "/restore") {
+    const doc = msg.reply_to_message && msg.reply_to_message.document;
+    if (!doc) return say("Reply to a backup file (the .json file from /backup) with /restore.");
+    if (doc.file_size && doc.file_size > 15 * 1024 * 1024) return say("That file is too big.");
+    const fi = await tg(env, "getFile", { file_id: doc.file_id });
+    if (!fi.ok) return say(`Could not read the file: ${fi.description}`);
+    const resp = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${fi.result.file_path}`);
+    let data;
+    try { data = JSON.parse(await resp.text()); } catch (e) { return say("This file is not a valid backup."); }
+    const clean = sanitizeBackup(data);
+    if (!clean) return say("This file does not look like a backup made by /backup.");
+    await env.DB.put(`rs:${id}`, JSON.stringify(clean), { expirationTtl: 900 });
+    return say([
+      smallcaps("◈ restore this backup?"),
+      `Made: ${data.created || "unknown"}`,
+      `Users: ${clean.users.length} • Paid: ${clean.paid.length} • Banned: ${clean.banned.length}`,
+      `Sudo: ${clean.sudo.length} • Coupons: ${clean.coupons.length} • Labels: ${clean.labels.length}`,
+      `Settings: ${clean.settings ? "yes" : "no"}`,
+      "",
+      "Data with the same IDs will be replaced. You have 15 minutes to decide.",
+    ].join("\n"), { reply_markup: { inline_keyboard: [[btn("Yes restore", "pa:rsok"), btn("Cancel", "pa:rsno")]] } });
+  }
+
   if (cmd === "/backup") {
     if (!isOwner) return say("Only the owner can do this.");
     const coupons = [];
     for (const n of (await listKeys(env, "cpn:")).slice(0, 20)) coupons.push({ name: n, ...JSON.parse((await env.DB.get(`cpn:${n}`)) || "{}") });
+    const sudoOut = [];
+    for (const x of await listSudo(env)) {
+      const sd = await getSudo(env, x.id);
+      sudoOut.push({ id: x.id, name: sd ? sd.name : x.name, username: sd ? sd.username : x.username, rights: sd ? sd.rights : [] });
+    }
+    const labelsOut = [];
+    let lcur;
+    do {
+      const lp = await env.DB.list({ prefix: "lb:", cursor: lcur });
+      for (const k of lp.keys) if (k.metadata && k.metadata.name) labelsOut.push({ key: k.name.slice(3), name: k.metadata.name, t: k.metadata.t || 0 });
+      lcur = lp.list_complete ? undefined : lp.cursor;
+    } while (lcur);
     const data = {
       created: new Date().toISOString(),
       settings: await getCfg(env),
       users: await listKeys(env, "u:"),
       paid: await listPaid(env),
       banned: await listKeys(env, "ban:"),
-      sudo: await listKeys(env, "a:"),
+      sudo: sudoOut,
+      labels: labelsOut,
       alert_subscribers: await listKeys(env, "nf:"),
       coupons,
     };
@@ -1527,18 +1723,18 @@ async function handle(env, msg) {
 
   if (cmd === "/help") {
     const S = [
-      ["upload", "files", [["send any file", "get a link for it"], ["/genlink", "link for a replied message"], ["/batch first last", "link for many files"]]],
+      ["upload", "files", [["send any file", "get a link for it"], ["/genlink", "link for a replied message"], ["/batch first last", "link for many files"], ["/label link name", "name a link for the catalog (off = hide)"]]],
       ["broadcast", "broadcast", [["/broadcast", "send to all (reply to a message)"], ["/broadcast_expired", "message expired users (reply)"], ["/notify_send", "message alert subscribers (reply)"], ["/schedule 20:00", "send a message later (reply)"]]],
       ["ban", "ban", [["/add_banuser ID", "ban a user"], ["/del_banuser ID", "unban a user"], ["/banuser_list", "list banned users"]]],
       ["paid", "paid plans", [["/addpaid ID 12 hours", "give a paid plan (seconds, minutes, hours, days)"], ["/removepaid ID", "remove a paid plan"], ["/gift ID 1 day", "give a plan as a gift"], ["/expiring", "plans ending soon (/expiring remind)"], ["/listpaid", "list paid users"], ["/payments", "payment records"]]],
-      ["stats", "stats", [["/users", "everyone who started the bot (tap a name to open the profile)"], ["/stats", "users, paid users, plans ending soon"], ["/info ID", "details of one user"], ["/find @username", "find a user by ID or username"], ["/clicks link", "how many times a link opened"], ["/top_links", "most opened links"]]],
+      ["stats", "stats", [["/users", "everyone who started the bot (tap a name to open the profile)"], ["/stats", "users, paid users, plans ending soon"], ["/info ID", "details of one user"], ["/find @username", "find a user by ID or username"], ["/note ID text", "private note about a user"], ["/clicks link", "how many times a link opened"], ["/top_links", "most opened links"]]],
       ["coupons", "coupons", [["/coupon NAME 20", "create a discount coupon"], ["/coupon_del NAME", "remove a coupon"], ["/coupon_list", "list coupons"]]],
       ["fsub", "force subscribe", [["/forcesub on|off", "turn on or off"], ["/add_fsub @channel", "add a channel"], ["/del_fsub @channel", "remove a channel"], ["/fsub_chnl", "list channels"]]],
       ["samples", "samples", [["/add_preview", "add a free sample (reply)"], ["/clear_preview", "remove all samples"]]],
       ["settings", "settings", [["/free on|off", "free users on or off"], ["/set_free_limit 3", "free links per day"], ["/auto_del 30", "auto delete timer (0 = off)"], ["/protect on|off", "block forward and save"], ["/set_welcome text", "change the welcome text ({name} = user name)"], ["/set_start_photo", "photo for /start (reply to a photo)"], ["/set_plans_photo", "photo for /plans (reply to a photo)"], ["/set_pay details", "payment details under plans"], ["/set_trial 1 hour", "free trial time (off to stop)"]]],
-      ["owner", "owner only", [["/sale 20 24h", "start a sale (/sale off to stop)"], ["/backup", "download users and plans"], ["/export", "users or payments as CSV"], ["/maintenance on", "stop the bot for users (off to resume)"], ["/give_sudo ID", "make someone a sudo user"], ["/remove_sudo ID", "remove a sudo user"], ["/sudolist", "list sudo users with names"], ["/payments_clear", "clear payment records"]]],
+      ["owner", "owner only", [["/sale 20 24h", "start a sale (/sale off to stop)"], ["/backup", "download users and plans"], ["/restore", "put a backup back (reply to the file)"], ["/health", "check that the bot works"], ["/export", "users or payments as CSV"], ["/maintenance on", "stop the bot for users (off to resume)"], ["/give_sudo ID", "make someone a sudo user"], ["/remove_sudo ID", "remove a sudo user"], ["/sudolist", "list sudo users with names"], ["/payments_clear", "clear payment records"]]],
     ];
-    const lines = [helpHead("panel"), helpRow("/panel", "buttons menu"), helpRow("/guide", "examples for every command")];
+    const lines = [helpHead("panel"), helpRow("/panel", "buttons menu"), helpRow("/guide", "examples for every command"), helpRow("/myrights", "see what you are allowed to do")];
     for (const [right, head, rows] of S) {
       if (!can(right)) continue;
       lines.push(helpHead(head), ...rows.map(([c, d]) => helpRow(c, d)));
@@ -1770,6 +1966,7 @@ async function handle(env, msg) {
     await env.DB.put(`p:${a}`, String(exp), { metadata: { exp } });
     await env.DB.put(`pd:${a}`, String(d.ms));
     await env.DB.put(`pay:${String(Date.now()).padStart(14, "0")}:${a}`, JSON.stringify({ label: d.label, exp, by: id }), { metadata: { label: d.label, exp, by: id } });
+    await addHistory(env, a, { t: Date.now(), label: d.label, exp });
     await tg(env, "sendMessage", { chat_id: a, text: `Your paid plan is now active until ${fmtT(exp)}.` });
     const cp = JSON.parse((await env.DB.get(`cp:${a}`)) || "null");
     if (cp) await env.DB.delete(`cp:${a}`);
@@ -1846,6 +2043,9 @@ export default {
         { command: "myplan", description: smallcaps("See your plan") },
         { command: "redeem", description: smallcaps("Use a discount coupon") },
         { command: "trial", description: smallcaps("Try paid access for free") },
+        { command: "catalog", description: smallcaps("Newest uploads by name") },
+        { command: "search", description: smallcaps("Find uploads by name") },
+        { command: "history", description: smallcaps("Your plan history") },
         { command: "feedback", description: smallcaps("Rate us or send feedback") },
         { command: "support", description: smallcaps("Message the owner") },
         { command: "notify", description: smallcaps("Alerts for new uploads") },
@@ -1868,6 +2068,14 @@ export default {
           { command: "export", description: smallcaps("Users or payments as CSV") },
           { command: "maintenance", description: smallcaps("Stop the bot for users") },
           { command: "set_trial", description: smallcaps("Free trial time") },
+          { command: "label", description: smallcaps("Name a link for the catalog") },
+          { command: "note", description: smallcaps("Private note about a user") },
+          { command: "myrights", description: smallcaps("See your rights") },
+          { command: "health", description: smallcaps("Check that the bot works") },
+          { command: "restore", description: smallcaps("Restore a backup file") },
+          { command: "catalog", description: smallcaps("Newest uploads by name") },
+          { command: "search", description: smallcaps("Find uploads by name") },
+          { command: "history", description: smallcaps("Plan history") },
           { command: "trial", description: smallcaps("Try paid access for free") },
           { command: "feedback", description: smallcaps("Rate us or send feedback") },
           { command: "sale", description: smallcaps("Start or stop a sale") },
@@ -1938,6 +2146,9 @@ export default {
 
   // Runs on the cron schedule: deletes files whose time is up, and sends expiry reminders once a day
   async scheduled(event, env) {
+    const lastSeen = Number((await env.DB.get("cron:last")) || 0);
+    if (Date.now() - lastSeen > 30 * 60000) await env.DB.put("cron:last", String(Date.now()));
+    try { if (await runRestore(env, 35)) return; } catch (e) { console.log("restore error", e.message); }
     const now = String(Date.now()).padStart(14, "0");
     const page = await env.DB.list({ prefix: "del:", limit: 50 });
     for (const k of page.keys) {
